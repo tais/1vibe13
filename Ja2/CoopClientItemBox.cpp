@@ -32,6 +32,7 @@
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
 #include "Weapons.h"
+#include "World Items.h"
 
 #include <algorithm>
 #include <array>
@@ -65,6 +66,8 @@ extern POPUP* gItemDescTransformPopup;
 extern REMOVE_MONEY gRemoveMoney;
 extern int SM_ITEMDESC_START_X;
 extern int SM_ITEMDESC_START_Y;
+extern int INV_REGION_Y;
+extern int PLAYER_INFO_Y;
 extern BOOLEAN FindTransformation(UINT16 usItem, TransformInfoStruct** pTransformation, BOOLEAN fTactical);
 extern BOOLEAN FindFlashlightTransformation(UINT16 usItem, TransformInfoStruct** pTransformation);
 extern BOOLEAN FindLaserTransformation(UINT16 usItem, TransformInfoStruct** pTransformation);
@@ -269,13 +272,16 @@ void Forget(State& state) noexcept
 	if (state.asks != Asks::Merge) DropQuestion(state);
 }
 
+// Stock's popup of a pocket, or of a pile in a sector.
+bool StackUp() noexcept { return InItemStackPopup() || InSectorStackPopup(); }
+
 void Close(State& state)
 {
 	if (state.shows == Shows::Nothing) return;
 	{
 		const CoopClientItemBoxHands hands;
 		if (InItemDescriptionBox()) DeleteItemDescriptionBox();
-		if (InItemStackPopup()) DeleteItemStackPopup();
+		if (StackUp()) DeleteItemStackPopup();
 		if (InKeyRingPopup()) DeleteKeyRingPopup();
 	}
 	Forget(state);
@@ -288,7 +294,7 @@ void NoticeClosed(State& state)
 	{
 		case Shows::Nothing: return;
 		case Shows::Box: if (!InItemDescriptionBox()) Forget(state); return;
-		case Shows::Stack: if (!InItemStackPopup()) Forget(state); return;
+		case Shows::Stack: if (!StackUp()) Forget(state); return;
 		case Shows::Ring:
 			if (!InItemDescriptionBox()) state.keyPlace = -1;
 			if (!InKeyRingPopup()) Close(state);
@@ -378,27 +384,43 @@ CoopItem WithoutLifted(const CoopItem& item, int lifted)
 	return rest;
 }
 
-int LiftedFrom(const State& state, TacticalEntityId merc, std::uint8_t slot) noexcept
+int LiftedFrom(const State& state) noexcept
 {
-	return merc == state.panel && state.held.slot == slot && state.held.object != AnyItemBoxObject ? state.held.object : -1;
+	const bool ours = state.thing.slot == NoItemBoxSlot ? state.held.ofTheBox
+		: state.thing.merc == state.panel && state.held.slot == state.thing.slot;
+	return ours && state.held.object != AnyItemBoxObject ? state.held.object : -1;
 }
 
 bool ShowStack(State& state)
 {
 	TacticalActor* const soldier = ResolveJa2TacticalEntity(state.thing.merc);
 	const CoopItem* const item = Newest(state);
-	if (!soldier || !item || !PicturesExist(Place::Battle)) return false;
+	const bool map = state.thing.screen == Place::Map, pile = state.thing.slot == NoItemBoxSlot;
+	if (!soldier || !item || !PicturesExist(state.thing.screen) || (pile && !map)) return false;
 	const std::uint8_t slot = state.thing.slot;
 	state.record = *item;
-	state.lifted = LiftedFrom(state, state.thing.merc, slot);
+	state.lifted = LiftedFrom(state);
 	if (!BuildCoopItem(WithoutLifted(*item, state.lifted), state.copy, OwnerOf(state.thing.merc))) return false;
 	state.shows = Shows::Stack;
 	const CoopClientItemBoxHands hands;
-	// Interface Panels.cpp, SMInvClickCallback.
+	const auto mapHeight = static_cast<INT16>(SCREEN_HEIGHT - PLAYER_INFO_Y);
+	if (pile)
+	{
+		// MapInvenPoolSlots. The words over the cells come from the same item.
+		WORLDITEM there;
+		there.object = state.copy;
+		if (!InitSectorStackPopup(soldier, &there, 0, static_cast<INT16>(xResOffset), static_cast<INT16>(yResOffset - 10), 261, mapHeight))
+			return false;
+		gpItemPopupObject = &state.copy;
+		state.changed = true;
+		return true;
+	}
+	// Interface Panels.cpp, SMInvClickCallback; on the map MAPInvClickCallback.
 	const INT16 width = slot >= BIGPOCKSTART && slot < BIGPOCKFINAL ? 531 : slot >= MEDPOCKSTART && slot < MEDPOCKFINAL ? 412 : 314;
 	const INT16 left = static_cast<INT16>((UsingNewInventorySystem() ? 248 : 213) + xResOffset);
-	if (!InitItemStackPopup(soldier, slot, left, static_cast<INT16>(INV_INTERFACE_START_Y), width,
-			static_cast<INT16>(SCREEN_HEIGHT - INV_INTERFACE_START_Y))) return false;
+	if (!(map ? InitItemStackPopup(soldier, slot, static_cast<INT16>(xResOffset), static_cast<INT16>(INV_REGION_Y), 261, mapHeight)
+			: InitItemStackPopup(soldier, slot, left, static_cast<INT16>(INV_INTERFACE_START_Y), width,
+				static_cast<INT16>(SCREEN_HEIGHT - INV_INTERFACE_START_Y)))) return false;
 	// The popup is on the copy, and so are the words over its cells.
 	gpItemPopupObject = &state.copy;
 	const int cells = ItemSlotLimit(&soldier->inventory()[slot], slot, soldier);
@@ -412,11 +434,10 @@ bool ShowStack(State& state)
 	return true;
 }
 
-bool OpenStack(State& state, TacticalEntityId merc, std::uint8_t slot)
+bool OpenStack(State& state, CoopClientItemBoxThing thing)
 {
 	Close(state);
-	state.thing.merc = merc;
-	state.thing.slot = slot;
+	state.thing = std::move(thing);
 	if (ShowStack(state)) return true;
 	state.shows = Shows::Stack;
 	Forget(state);
@@ -453,7 +474,7 @@ ItemBoxOrder Order(State& state, Act act)
 // What is held is of the very stack the box is on.
 bool OutOfTheBox(const State& state) noexcept
 {
-	return state.held.slot != NoItemBoxSlot && state.held.slot == state.thing.slot;
+	return state.held.ofTheBox || (state.held.slot != NoItemBoxSlot && state.held.slot == state.thing.slot);
 }
 
 void PressAttachment(State& state, UINT32 place)
@@ -709,13 +730,13 @@ void Follow(State& state)
 	if (state.account) return FollowMoney(state);
 	const CoopItem* const now = Newest(state);
 	if (!now) return Close(state);
-	const bool lifted = state.shows == Shows::Stack && state.lifted != LiftedFrom(state, state.thing.merc, state.thing.slot);
+	const bool lifted = state.shows == Shows::Stack && state.lifted != LiftedFrom(state);
 	if (!lifted && SameCoopItem(*now, state.record)) return;
 	if (now->item != state.record.item && !state.asked) return Close(state);
 	if (state.shows == Shows::Box) return Renew(state, *now);
 	{
 		const CoopClientItemBoxHands hands;
-		if (InItemStackPopup()) DeleteItemStackPopup();
+		if (StackUp()) DeleteItemStackPopup();
 	}
 	if (!ShowStack(state))
 	{
@@ -746,9 +767,7 @@ void OpenStackCell(State& state, UINT32 cell)
 		Close(state);
 		return Send(state, std::move(wish));
 	}
-	CoopClientItemBoxThing thing;
-	thing.merc = merc;
-	thing.slot = slot;
+	CoopClientItemBoxThing thing = state.thing;
 	thing.object = static_cast<std::uint8_t>(object);
 	(void)OpenBox(state, thing);
 }
@@ -1068,12 +1087,12 @@ bool OpenPocket(State& state, TacticalEntityId merc, std::uint8_t slot, bool box
 	const bool lifted = merc == state.panel && state.held.slot == slot;
 	const std::size_t count = item->count() - (lifted ? state.heldRecord.count() : 0);
 	if (count == 0 || count > item->count()) return false;
-	if (!box && count > 1 && ItemSlotLimit(&soldier->inventory()[slot], slot, soldier) > 0) return OpenStack(state, merc, slot);
-	// Stock's box stays with its item until it is closed.
-	if (InItemDescriptionBox()) return true;
 	CoopClientItemBoxThing thing;
 	thing.merc = merc;
 	thing.slot = slot;
+	if (!box && count > 1 && ItemSlotLimit(&soldier->inventory()[slot], slot, soldier) > 0) return OpenStack(state, std::move(thing));
+	// Stock's box stays with its item until it is closed.
+	if (InItemDescriptionBox()) return true;
 	if (lifted && state.held.object == 0) thing.object = 1;
 	// Stock's own refusal is an answer, too.
 	const std::size_t before = state.wishes.size();
@@ -1119,6 +1138,12 @@ void AttachCoopClientItemBox(const CoopClientItemBoxWords& words) noexcept { Box
 bool OpenCoopClientItemBox(const CoopClientItemBoxThing& thing) noexcept
 {
 	try { return OpenBox(Box(), thing); }
+	catch (...) { CloseCoopClientItemBox(); return false; }
+}
+
+bool OpenCoopClientItemStack(const CoopClientItemBoxThing& thing) noexcept
+{
+	try { return OpenStack(Box(), thing); }
 	catch (...) { CloseCoopClientItemBox(); return false; }
 }
 
@@ -1170,7 +1195,7 @@ bool CoopClientItemBoxTakes(std::int32_t x, std::int32_t y) noexcept
 	const State& state = Box();
 	if (state.shows == Shows::Nothing) return false;
 	// Stock keeps the mouse inside its popups, and its menu lies under a mask.
-	if (InItemStackPopup() || InKeyRingPopup() || state.menu) return true;
+	if (StackUp() || InKeyRingPopup() || state.menu) return true;
 	if (!InItemDescriptionBox()) return false;
 	return (x >= gsInvDescX && x < gsInvDescX + ITEMDESC_WIDTH && y >= gsInvDescY && y < gsInvDescY + ITEMDESC_HEIGHT) ||
 		(x >= gInvDesc.RegionTopLeftX && x <= gInvDesc.RegionBottomRightX && y >= gInvDesc.RegionTopLeftY &&
@@ -1208,7 +1233,7 @@ void DrawCoopClientItemBox(bool whole) noexcept
 			if (gfItemDescTransformPopupVisible) gItemDescTransformPopup->show();
 			else RenderItemDescriptionBox();
 		}
-		if (InItemStackPopup()) RenderItemStackPopup(whole ? TRUE : FALSE);
+		if (StackUp()) RenderItemStackPopup(whole ? TRUE : FALSE);
 		if (InKeyRingPopup() && !InItemDescriptionBox()) RenderKeyRingPopup(whole ? TRUE : FALSE);
 		if (InItemDescriptionBox() && gfItemDescTransformPopupVisible)
 		{
@@ -1351,7 +1376,7 @@ CoopClientItemBoxControls CaptureCoopClientItemBoxControls()
 			if (tab >= 0) controls.tabs.push_back(button(tab));
 		return controls;
 	}
-	if (InItemStackPopup())
+	if (StackUp())
 	{
 		controls.kind = Controls::Kind::Stack;
 		controls.item = state.copy.usItem;

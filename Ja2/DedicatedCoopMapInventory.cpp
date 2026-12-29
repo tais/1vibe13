@@ -184,6 +184,7 @@ std::vector<std::uint32_t> Settle(Pool& pool, const std::vector<const WORLDITEM*
 		place.grid = items[i]->sGridNo;
 		place.level = items[i]->ubLevel;
 		place.shown.flags = items[i]->usFlags & ShownFlags;
+		place.shown.gridNo = place.grid > 0 ? static_cast<std::uint32_t>(place.grid) : 0;
 		place.shown.item = CaptureCoopItem(items[i]->object);
 		CoopBookWriter bytes;
 		WriteCoopItem(bytes, place.shown.item);
@@ -687,18 +688,29 @@ std::size_t PileOf(Bench& bench, std::uint32_t handle, std::uint16_t item, bool 
 	}
 	return at;
 }
-void TakeFromPile(Bench& bench, std::size_t at, unsigned count, OBJECTTYPE& held)
+// The one of a stack the player pointed at comes first, and stock takes it from there.
+bool Foremost(OBJECTTYPE& stack, std::uint8_t which)
+{
+	if (!which) return true;
+	if (which >= stack.objectStack.size()) return false;
+	stack.objectStack.splice(stack.objectStack.begin(), stack.objectStack, std::next(stack.objectStack.begin(), which));
+	return true;
+}
+void TakeFromPile(Bench& bench, std::size_t at, std::uint8_t which, unsigned count, OBJECTTYPE& held)
 {
 	OBJECTTYPE& pile = bench.list()[at].object;
+	if (!Foremost(pile, which)) return;
 	const bool all = !count || count >= pile.ubNumberOfObjects;
 	(void)pile.MoveThisObjectTo(held, all ? ALL_OBJECTS : static_cast<int>(count), nullptr, NUM_INV_SLOTS, MAX_OBJECTS_PER_SLOT);
 	if (!pile.exists()) pile.initialize();
 }
 
 // Off the merc, as MAPInvClickCallback picks it up.
-bool TakeFromSlot(TacticalActor& merc, std::size_t slot, unsigned count, OBJECTTYPE& held, CoopBookAnswer& answer)
+bool TakeFromSlot(TacticalActor& merc, const CoopItemPlace& from, unsigned count, OBJECTTYPE& held, CoopBookAnswer& answer)
 {
+	const std::size_t slot = from.slot;
 	OBJECTTYPE& object = merc.inventory()[slot];
+	if (!Foremost(object, from.object)) { answer = Say(CoopBookOutcome::Stale); return false; }
 	if (HandleNailsVestFetish(&merc, static_cast<UINT32>(slot), NOTHING)) { answer = No(); return false; }
 	if (AM_A_ROBOT((&merc)) && slot == HANDPOS) { answer = No(szRobotText[Words::RobotWeaponStays]); return false; }
 	if (IsPackSlot(merc, slot) && slot == BPACKPOCKPOS)
@@ -952,7 +964,7 @@ CoopBookAnswer MoveDedicatedCoopMapItem(const CoopBookView& view, const CoopBook
 			if (at == Bench::Nowhere) return answer;
 			origin.pile = at;
 			origin.handle = wanted.from.handle;
-			TakeFromPile(bench, at, wanted.count, held);
+			TakeFromPile(bench, at, wanted.from.object, wanted.count, held);
 			if (!held.exists()) return No();
 			// Whatever lies there next is something else.
 			if (!bench.list()[at].object.exists()) bench.handles[at] = 0;
@@ -961,7 +973,7 @@ CoopBookAnswer MoveDedicatedCoopMapItem(const CoopBookView& view, const CoopBook
 		{
 			origin.merc = giver;
 			origin.slot = wanted.from.slot;
-			if (!TakeFromSlot(*giver, wanted.from.slot, wanted.count, held, answer)) return answer;
+			if (!TakeFromSlot(*giver, wanted.from, wanted.count, held, answer)) return answer;
 		}
 		const std::uint16_t item = held.usItem;
 		std::size_t pile = Bench::Nowhere;
@@ -1093,7 +1105,7 @@ CoopBookAnswer DoAway(Fate fate, const CoopBookView& view, const CoopBookOrder& 
 			Pockets pockets;
 			Bench bench(SectorOf(*merc), merc);
 			pockets.remember(*merc);
-			if (!TakeFromSlot(*merc, wanted.from.slot, wanted.scope == CoopItemScope::Stack ? 0 : wanted.count, held, answer)) return answer;
+			if (!TakeFromSlot(*merc, wanted.from, wanted.scope == CoopItemScope::Stack ? 0 : wanted.count, held, answer)) return answer;
 			if (bench.overflowed()) return NoRoom(wanted.item, *merc);
 			(void)Spend(fate, held, gain);
 			bench.keep();
@@ -1114,7 +1126,7 @@ CoopBookAnswer DoAway(Fate fate, const CoopBookView& view, const CoopBookOrder& 
 		{
 			const std::size_t at = PileOf(bench, wanted.from.handle, wanted.item, fate != Fate::Trash, answer);
 			if (at == Bench::Nowhere) return answer;
-			TakeFromPile(bench, at, wanted.scope == CoopItemScope::Some ? wanted.count : 0, held);
+			TakeFromPile(bench, at, wanted.from.object, wanted.scope == CoopItemScope::Some ? wanted.count : 0, held);
 			if (!held.exists() || !Spend(fate, held, gain)) return No();
 			++gone;
 		}
@@ -1394,14 +1406,14 @@ CoopBookAnswer ApplyDedicatedCoopMapItem(const CoopBookView& view, const CoopBoo
 			if (at == Bench::Nowhere) return answer;
 			origin.pile = at;
 			origin.handle = wanted.from.handle;
-			TakeFromPile(bench, at, wanted.count, held);
+			TakeFromPile(bench, at, wanted.from.object, wanted.count, held);
 			if (!bench.list()[at].object.exists()) bench.handles[at] = 0;
 		}
 		else
 		{
 			origin.merc = giver;
 			origin.slot = wanted.from.slot;
-			if (!TakeFromSlot(*giver, wanted.from.slot, wanted.count, held, answer)) return answer;
+			if (!TakeFromSlot(*giver, wanted.from, wanted.count, held, answer)) return answer;
 		}
 		if (!held.exists() || merc->vitals().health() < CONSCIOUSNESS || !ApplyConsumable(merc, &held, FALSE, TRUE))
 			return No(TacticalStr[Words::TacticalNotPossible]);

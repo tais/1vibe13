@@ -142,6 +142,8 @@ struct CoopPoolItem
 	// Stock's WORLD_ITEM_... flags the map shows: whether a merc can get there, and who
 	// is told to leave it alone.
 	std::uint16_t flags = 0;
+	// Its tile, for stock's dot on the sector's radar picture; 0 for none.
+	std::uint32_t gridNo = 0;
 	// Only the picture, the number and the state of the first one: the page had no room.
 	bool brief = false;
 	CoopItem item;
@@ -172,6 +174,7 @@ inline std::vector<std::uint8_t> WriteCoopPoolItems(const CoopPoolItem* places, 
 		const bool brief = place.brief || whole.size() > room;
 		to.u32(place.handle);
 		to.u16(place.flags);
+		to.u32(place.gridNo);
 		to.flag(brief);
 		if (brief)
 		{
@@ -194,6 +197,7 @@ inline bool ReadCoopPoolItems(const std::vector<std::uint8_t>& bytes, std::vecto
 		place.handle = from.u32();
 		if (!place.handle) continue;
 		place.flags = from.u16();
+		place.gridNo = from.u32();
 		place.brief = from.flag();
 		if (place.brief)
 		{
@@ -226,6 +230,9 @@ struct CoopItemPlace
 	std::uint32_t handle = 0;
 	TacticalEntityId merc;
 	std::uint8_t slot = 0;
+	// Of a stack there the one that is meant, out of stock's stack popup; more than one are
+	// always the first ones. The place is the same whichever it is.
+	std::uint8_t object = 0;
 
 	static CoopItemPlace InSector(std::uint32_t handle = 0) noexcept
 	{
@@ -269,9 +276,10 @@ inline TacticalEntityId ReadCoopInventoryMerc(CoopBookReader& from) noexcept
 inline void WriteCoopItemPlace(CoopBookWriter& to, const CoopItemPlace& place)
 {
 	to.u8(static_cast<std::uint8_t>(place.kind));
-	if (place.kind == CoopItemPlaceKind::Sector) { to.u32(place.handle); return; }
-	WriteCoopInventoryMerc(to, place.merc);
+	if (place.kind == CoopItemPlaceKind::Sector) to.u32(place.handle);
+	else WriteCoopInventoryMerc(to, place.merc);
 	if (place.kind == CoopItemPlaceKind::Slot) to.u8(place.slot);
+	if (place.kind != CoopItemPlaceKind::Merc) to.u8(place.object);
 }
 inline bool ReadCoopItemPlace(CoopBookReader& from, CoopItemPlace& output) noexcept
 {
@@ -286,6 +294,7 @@ inline bool ReadCoopItemPlace(CoopBookReader& from, CoopItemPlace& output) noexc
 		if (place.kind == CoopItemPlaceKind::Slot) place.slot = from.u8();
 		if (!place.merc.valid()) return false;
 	}
+	if (place.kind != CoopItemPlaceKind::Merc) place.object = from.u8();
 	if (!from.ok()) return false;
 	output = place;
 	return true;

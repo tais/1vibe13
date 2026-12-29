@@ -23,10 +23,12 @@
 #include "Interface Items.h"
 #include "Interface Panels.h"
 #include "Interface Utils.h"
+#include "Isometric Utils.h"
 #include "Items.h"
 #include "Map Screen Interface Map Inventory.h"
 #include "Map Screen Interface Map.h"
 #include "Map Screen Interface.h"
+#include "Radar Screen.h"
 #include "Render Dirty.h"
 #include "SoldierRepository.h"
 #include "Soldier Profile.h"
@@ -46,6 +48,7 @@
 #include "local.h"
 #include "mapscreen.h"
 #include "mousesystem.h"
+#include "renderworld.h"
 #include "screenids.h"
 #include "strategic.h"
 #include "sysutil.h"
@@ -482,12 +485,15 @@ void FollowHand(Host& host)
 	}
 	if (!host.hand.any()) return;
 	const CoopItem* const there = RecordAt(host, host.hand.place);
-	const bool gone = !there || there->item != host.hand.item || there->count() < host.hand.count ||
+	const std::size_t first = host.hand.place.object;
+	const bool gone = !there || there->item != host.hand.item || there->count() < first + host.hand.count ||
 		(host.hand.place.kind == CoopItemPlaceKind::Sector && !host.pool) || !host.hand.count;
 	if (gone) return DropHand(host);
 	CoopItem held = *there, rest = *there;
-	held.units.resize(host.hand.count);
-	rest.units.erase(rest.units.begin(), rest.units.begin() + host.hand.count);
+	const auto unit = there->units.begin() + static_cast<std::ptrdiff_t>(first);
+	held.units.assign(unit, unit + host.hand.count);
+	const auto lifted = rest.units.begin() + static_cast<std::ptrdiff_t>(first);
+	rest.units.erase(lifted, lifted + host.hand.count);
 	if (CoopSession::SameCoopItem(held, host.heldRecord) && CoopSession::SameCoopItem(rest, host.restRecord)) return;
 	const SoldierID owner = OwnerOf(host.hand.place);
 	if (!BuildCoopItem(held, host.held, owner)) return DropHand(host);
@@ -499,12 +505,14 @@ void FollowHand(Host& host)
 	++host.handChanges;
 }
 
-void Lift(Host& host, const CoopItemPlace& place, std::size_t count)
+void Lift(Host& host, const CoopItemPlace& from, std::size_t count, std::uint8_t object = 0)
 {
+	const CoopItemPlace place = from;
 	const CoopItem* const there = RecordAt(host, place);
-	if (!there) return;
+	if (!there || object >= there->count()) return;
 	DropHand(host);
 	host.hand.place = place;
+	host.hand.place.object = count == 1 ? object : std::uint8_t{0};
 	host.hand.item = there->item;
 	host.hand.count = static_cast<std::uint8_t>(count ? (std::min)(count, there->count()) : there->count());
 	FollowHand(host);
@@ -705,8 +713,8 @@ void Toggled(TacticalEntityId merc)
 
 void Cool(const Host& host, Pile& pile)
 {
-	if (!host.head.lookedAfter || host.view.worldSeconds <= host.head.lookedAfter || pile.object.ubNumberOfObjects != 1) return;
-	HandleItemCooldownFunctions(&pile.object, static_cast<INT32>(host.view.worldSeconds - host.head.lookedAfter), host.sector.z != 0);
+	const std::uint32_t cooled = CoopClientPoolCooledSeconds(host.view.worldSeconds, host.head.lookedAfter);
+	if (cooled) HandleItemCooldownFunctions(&pile.object, static_cast<INT32>(cooled), host.sector.z != 0);
 }
 
 bool Sees(const Pile& pile) noexcept { return (Item[pile.told.item.item].usItemClass & guiMapInventoryFilter) != 0; }
@@ -870,6 +878,7 @@ void RunBoxMouse(std::uint16_t event, std::int32_t x, std::int32_t y)
 }
 
 void SlotClick(Host& host, std::uint8_t slot, bool right, const CoopClientMapKeys& keys);
+void PoolClick(Host& host, int slot, bool right, const CoopClientMapKeys& keys);
 
 void SendBoxOrder(Host& host, const Wish& wish)
 {
@@ -921,9 +930,17 @@ void ServeBox(Host& host)
 				break;
 			}
 			case Wish::Kind::Lift:
-				Lift(host, CoopItemPlace::InSlot(host.view.merc, wish.slot), wish.object == AnyItemBoxObject ? 0 : 1);
+			{
+				const bool all = wish.object == AnyItemBoxObject;
+				Lift(host, wish.slot == NoItemBoxSlot ? host.boxed : CoopItemPlace::InSlot(host.view.merc, wish.slot), all ? 0 : 1,
+					all ? std::uint8_t{0} : wish.object);
 				break;
-			case Wish::Kind::Place: SlotClick(host, wish.slot, false, {}); break;
+			}
+			case Wish::Kind::Place:
+				if (wish.slot != NoItemBoxSlot) SlotClick(host, wish.slot, false, {});
+				else if (const std::size_t place = host.places.placeOf(host.boxed.handle); place != CoopClientPoolPlaces::Nowhere)
+					PoolClick(host, static_cast<int>(place) - static_cast<int>(PlaceOfSlot(0)), false, {});
+				break;
 			case Wish::Kind::Tell: TellCoopClientMapBox(wish.words.c_str()); break;
 		}
 	}
@@ -936,7 +953,8 @@ void FeedBox(Host& host)
 	{
 		const CoopItem* const there = RecordAt(host, host.hand.place);
 		held.item = &host.heldRecord;
-		held.object = there && host.hand.count == 1 && there->count() > 1 ? std::uint8_t{0} : AnyItemBoxObject;
+		held.object = there && host.hand.count == 1 && there->count() > 1 ? host.hand.place.object : AnyItemBoxObject;
+		held.ofTheBox = host.hand.place == host.boxed;
 		if (host.hand.place.kind == CoopItemPlaceKind::Slot && host.hand.place.merc == host.view.merc) held.slot = host.hand.place.slot;
 	}
 	FollowCoopClientItemBox(Accessible(host.view.merc) && !host.view.covered ? host.view.merc : TacticalEntityId{}, held);
@@ -947,16 +965,21 @@ void FeedBox(Host& host)
 	if (CoopClientItemBoxChanged()) host.stale = true;
 }
 
-void OpenBox(Host& host, const CoopItemPlace& place)
+// Stock's popup of a stack; else, and with `box` for a stack too, the item's box.
+void OpenBox(Host& host, const CoopItemPlace& place, bool box)
 {
 	const CoopItem* const item = RecordAt(host, place);
-	if (!item) return;
+	TacticalActor* const merc = Soldier(host);
+	if (!item || !merc) return;
+	const bool lifted = FromHand(host, place);
+	const std::size_t there = item->count() - (lifted ? host.hand.count : 0);
+	if (!there) return;
 	CoopClientItemBoxThing thing;
 	thing.merc = host.view.merc;
 	thing.screen = CoopClientItemBoxScreen::Map;
 	thing.x = static_cast<std::int16_t>(MAP_ITEMDESC_START_X);
 	thing.y = static_cast<std::int16_t>(MAP_ITEMDESC_START_Y);
-	if (FromHand(host, place) && host.hand.count < item->count()) thing.object = host.hand.count;
+	if (lifted && !host.hand.place.object) thing.object = host.hand.count;
 	if (place.kind == CoopItemPlaceKind::Slot) thing.slot = place.slot;
 	else
 	{
@@ -970,7 +993,9 @@ void OpenBox(Host& host, const CoopItemPlace& place)
 	}
 	host.boxed = place;
 	FeedBox(host);
-	(void)OpenCoopClientItemBox(thing);
+	const bool stack = !box && there > 1 && (place.kind == CoopItemPlaceKind::Sector ||
+		ItemSlotLimit(&merc->inventory()[place.slot], place.slot, merc) > 0);
+	(void)(stack ? OpenCoopClientItemStack(thing) : OpenCoopClientItemBox(thing));
 	host.stale = true;
 }
 
@@ -1095,7 +1120,7 @@ void PoolClick(Host& host, int slot, bool right, const CoopClientMapKeys& keys)
 		case Act::Unload:
 			(void)Send(host, Orders::Unload, CoopSession::WriteCoopItemUseOrder({host.sector, host.view.merc, here, item, 0}), true, host.view.merc);
 			break;
-		case Act::Box: OpenBox(host, here); break;
+		case Act::Box: OpenBox(host, here, keys.ctrl); break;
 	}
 }
 
@@ -1130,12 +1155,12 @@ void SlotClick(Host& host, std::uint8_t slot, bool right, const CoopClientMapKey
 		case Act::Tell: Tell(host, deed.words); break;
 		case Act::Lift: Lift(host, here, deed.count); break;
 		case Act::PutBack: DropHand(host); break;
-		case Act::Box: OpenBox(host, here); break;
+		case Act::Box: OpenBox(host, here, keys.ctrl); break;
 		case Act::Unload:
 			(void)Send(host, Orders::Unload, CoopSession::WriteCoopItemUseOrder({host.sector, who, here, record->item, 0}), true, who);
 			break;
 		case Act::Fit:
-			if (click.attaches) OpenBox(host, here);
+			if (click.attaches) OpenBox(host, here, true);
 			else
 			{
 				FeedBox(host);
@@ -1147,16 +1172,19 @@ void SlotClick(Host& host, std::uint8_t slot, bool right, const CoopClientMapKey
 			break;
 		case Act::Across:
 		{
-			// Stock's Ctrl+click drops into the open sector inventory.
-			if (!host.pool) break;
+			// Stock's Ctrl+click drops into the sector, whose inventory opens for it.
+			const CoopPoolSector sector = SectorOf(merc);
+			if (host.pool && host.sector != sector) ClosePool(host);
+			if (!host.pool && !OpenPool(host, sector)) break;
 			CoopSession::CoopItemMoveOrder order;
-			order.sector = host.sector;
+			order.sector = sector;
 			order.merc = who;
 			order.from = here;
 			order.item = record->item;
 			order.count = deed.count;
 			order.to = CoopItemPlace::InSector();
-			(void)SendMove(host, order, false);
+			if (host.known) (void)SendMove(host, order, false);
+			else host.later = [order](Host& now) { (void)SendMove(now, order, false); };
 			break;
 		}
 		default: break;
@@ -1363,7 +1391,7 @@ bool HandleKey(Host& host, const InputAtom& event)
 			if (ctrl && host.pool && !open && !host.hand.any()) Ask(host, Asks::DeleteAll);
 			return host.pool || (key == 'D' && ctrl);
 		// Stock's keys for the map's layers and levels rest while the map is covered.
-		case 't': case 'w': case 'm': case 'z': case 'a': case 'i': case 'd': case INSERT:
+		case 't': case 'w': case 'm': case 'z': case 'a': case 'i': case 'q': case 'r': case 'd': case INSERT:
 			return host.pool && !alt && !ctrl;
 		default: return false;
 	}
@@ -1506,6 +1534,7 @@ void FillList(Host& host)
 		item.fExists = TRUE;
 		item.bVisible = TRUE;
 		item.usFlags = pile->told.flags;
+		item.sGridNo = static_cast<INT32>((std::min)(pile->told.gridNo, static_cast<std::uint32_t>(WORLD_MAX)));
 		item.object = lifted ? host.rest : pile->object;
 	}
 	giDesiredNumMapInventorySlots = -1;
@@ -1651,6 +1680,32 @@ void DrawTrashGlow(Host& host, const Spot& over)
 	UnLockVideoSurface(FRAME_BUFFER);
 }
 
+// Where the item under the mouse lies, on the sector's radar picture (RenderRadarScreen),
+// changing its colour as HandleFlashForHighLightedItem does.
+void DrawOnRadar(const Host& host)
+{
+	if (!host.pool || iCurrentlyHighLightedItem < 0) return;
+	const auto at = static_cast<std::size_t>(iCurrentInventoryPoolPage) * static_cast<std::size_t>(MAP_INVENTORY_POOL_SLOT_COUNT) +
+		static_cast<std::size_t>(iCurrentlyHighLightedItem);
+	if (at >= pInventoryPoolList.size()) return;
+	const WORLDITEM& item = pInventoryPoolList[at];
+	if (!item.object.exists() || item.sGridNo <= 0 || item.sGridNo >= WORLD_MAX) return;
+	INT16 x = 0, y = 0, left = 0, top = 0;
+	ConvertGridNoToXY(item.sGridNo, &x, &y);
+	GetWorldXYAbsoluteScreenXY(x, y, &left, &top);
+	left = static_cast<INT16>(static_cast<INT16>(left * gdScaleX) + RADAR_WINDOW_STRAT_X);
+	top = static_cast<INT16>(static_cast<INT16>(top * gdScaleY) + RADAR_WINDOW_STRAT_Y);
+	UINT32 pitch = 0;
+	UINT8* const buffer = LockVideoSurface(FRAME_BUFFER, &pitch);
+	if (!buffer) return;
+	SetClippingRegionAndImageWidth(pitch, RADAR_WINDOW_STRAT_X, RADAR_WINDOW_STRAT_Y, RADAR_WINDOW_STRAT_X + RADAR_WINDOW_WIDTH - 1,
+		RADAR_WINDOW_STRAT_Y + RADAR_WINDOW_HEIGHT - 1);
+	const bool green = FullEngineCoopClientMessageClock() / 200 % 2 != 0;
+	RectangleDraw(TRUE, left, top, left + 1, top + 1, Get16BPPColor(green ? FROMRGB(0, 255, 0) : FROMRGB(255, 255, 255)), buffer);
+	SetClippingRegionAndImageWidth(pitch, 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT);
+	UnLockVideoSurface(FRAME_BUFFER);
+}
+
 // The item's box, and stock's buttons in it: nobody else draws those on the map.
 void DrawBox()
 {
@@ -1747,6 +1802,7 @@ void Draw(Host& host)
 	if (host.pool && PutBack(host.poolKept, guiSAVEBUFFER, PoolRect())) (void)PutBack(host.poolKept, FRAME_BUFFER, PoolRect());
 	DrawButtons(host, over);
 	DrawTrashGlow(host, over);
+	DrawOnRadar(host);
 	DrawBox();
 	if (!away || CoopClientItemBoxOpen()) DrawTip(host, over);
 	Zoom(host);
@@ -1927,6 +1983,16 @@ bool CoopClientMapInventoryMayPass(TacticalEntityId merc) noexcept
 		if (host.hand.place.kind == CoopItemPlaceKind::Slot) may = CoopClientMapMayPass(WhereaboutsOf(host.hand.place.merc), to);
 		else may = to.accessible && !to.between && to.sector == host.sector;
 	}
+	catch (...) {}
+	return may;
+}
+
+bool CoopClientMapInventoryMayShow(TacticalEntityId merc) noexcept
+{
+	const Host& host = Inventory();
+	if (!host.view.shown) return true;
+	bool may = CoopClientMapInventoryMayPass(merc);
+	try { may = may && (!host.merc || host.wide || Accessible(merc)) && (!CoopClientItemBoxOpen() || InItemDescriptionBox()); }
 	catch (...) {}
 	return may;
 }

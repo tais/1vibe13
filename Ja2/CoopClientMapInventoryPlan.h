@@ -312,6 +312,14 @@ constexpr bool CoopClientMapMayPass(const CoopClientMapWhereabouts& from, const 
 	return from.assignment == to.assignment && (!to.inVehicle || from.vehicle == to.vehicle);
 }
 
+// How long what lies in a sector has cooled (and gone bad) since somebody was there, in
+// seconds: that time is in minutes, 0 for never, and then nothing changed.
+constexpr std::uint32_t CoopClientPoolCooledSeconds(std::uint32_t worldSeconds, std::uint32_t lookedAfterMinutes) noexcept
+{
+	const std::uint32_t now = worldSeconds / 60;
+	return lookedAfterMinutes && now > lookedAfterMinutes ? (now - lookedAfterMinutes) * 60 : 0;
+}
+
 // Stock's tooltips wait before they show, and a new thing under the mouse starts anew.
 class CoopClientTipClock
 {

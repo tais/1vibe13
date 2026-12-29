@@ -1,6 +1,8 @@
 // The sector inventory of the strategic map in the shared book: its pages and orders there
-// and back, bytes that are none, and a page that holds more than fits.
+// and back, bytes that are none, and a page that holds more than fits. And what a click in
+// stock's two inventories there means.
 #include "CoopMapInventory.h"
+#include "../Ja2/CoopClientMapInventoryPlan.h"
 
 #include <cstdio>
 #include <vector>
@@ -133,6 +135,10 @@ void Orders()
 	const Bytes bytes = WriteCoopItemMoveOrder(move).bytes();
 	CHECK(ReadCoopItemMoveOrder(bytes, read) && read.sector == move.sector && read.merc == fox && read.from == move.from && read.item == 31 &&
 		read.count == 2 && read.to == move.to && read.onto == 12 && read.merge, "a move there and back");
+	CoopItemMoveOrder third = move;
+	third.from.object = 2;
+	CHECK(ReadCoopItemMoveOrder(WriteCoopItemMoveOrder(third).bytes(), read) && read.from == move.from && read.from.object == 2,
+		"the third of a stack, in the same place");
 	CHECK(OnlyWhole<CoopItemMoveOrder>(bytes, ReadCoopItemMoveOrder), "and nothing else for it");
 	const auto taken = [&](CoopItemMoveOrder order) { return ReadCoopItemMoveOrder(WriteCoopItemMoveOrder(order).bytes(), read); };
 	CoopItemMoveOrder wrong = move;
@@ -281,6 +287,151 @@ void Held()
 	CHECK(!ReadCoopHeldItem(CoopHeldAtSlot(2, 0, true), fox, {}, held) && !ReadCoopHeldItem(CoopHeldInSector, fox, wolf, held) &&
 		!ReadCoopHeldItem(513, fox, wolf, held), "nothing that says nothing");
 }
+
+using Act = CoopClientMapAct;
+using Say = CoopClientMapWords;
+
+// Where this player sees the piles: every one keeps its place, whatever the server adds.
+void Places()
+{
+	CoopClientPoolPlaces places;
+	places.open({5, 3, 8});
+	CHECK(places.at(0) == 5 && places.at(2) == 8 && places.at(3) == 0 && places.placeOf(3) == 1 &&
+		places.placeOf(0) == CoopClientPoolPlaces::Nowhere, "as stock sorted them");
+	CHECK(places.follow({5, 8, 9}) && places.at(1) == 9 && places.at(2) == 8, "a new one in the first hole");
+	CHECK(!places.follow({5, 8, 9}), "nothing new");
+	places.wish(2);
+	CHECK(places.follow({5, 8, 9, 11}) && places.at(2) == 11 && places.at(3) == 8, "where it was put, and what lay there goes on");
+	places.move(5, 6);
+	CHECK(places.at(6) == 5 && places.at(0) == 0 && places.size() == 7, "a place far behind");
+	places.move(5, 1);
+	CHECK(places.at(1) == 5 && places.at(6) == 9, "two change places");
+	places.move(9, 0);
+	CHECK(places.at(0) == 9 && places.size() == 4, "no empty end is kept");
+	CHECK(places.follow({}) && places.size() == 0, "all gone");
+}
+
+void PoolClicks()
+{
+	CoopClientPoolClick click;
+	click.there = 4;
+	click.reachable = click.merc = click.here = click.itemBox = click.sells = true;
+	const auto act = [&] { return PlanCoopClientPoolClick(click).act; };
+	const auto says = [&] { const auto deed = PlanCoopClientPoolClick(click); return deed.act == Act::Tell ? deed.words : Say::None; };
+	const CoopClientPoolClick plain = click;
+	CHECK(act() == Act::Lift && PlanCoopClientPoolClick(click).count == 1, "one of them onto the cursor");
+	click.keys.shift = true;
+	CHECK(act() == Act::Lift && PlanCoopClientPoolClick(click).count == 0, "all of them with Shift");
+	click.keys.alt = true;
+	CHECK(act() == Act::Sell && PlanCoopClientPoolClick(click).scope == CoopItemScope::Stack, "Alt sells, with Shift the pile");
+	click.keys.y = true;
+	CHECK(PlanCoopClientPoolClick(click).scope == CoopItemScope::Kind, "with Y all of the kind");
+	click.sells = false;
+	CHECK(act() == Act::Lift, "nothing is sold in a campaign that has it off");
+	click = plain;
+	click.keys.del = true;
+	click.merc = click.here = click.reachable = false;
+	CHECK(act() == Act::Discard, "Delete asks for nobody");
+	click.keys = {};
+	CHECK(says() == Say::NotReachable, "no way to it");
+	click.reachable = true;
+	CHECK(says() == Say::NotThatMerc, "nobody selected");
+	click.merc = true;
+	CHECK(says() == Say::NotThereToTake, "somebody who is not there");
+	click.here = click.battle = true;
+	CHECK(says() == Say::BattleTake, "not in a battle");
+	click = plain;
+	click.keys.ctrl = true;
+	CHECK(act() == Act::Across, "Ctrl sends it to the merc");
+	click = plain;
+	click.right = true;
+	CHECK(act() == Act::Box, "a right click opens its box");
+	click.itemBox = false;
+	CHECK(act() == Act::Close, "or closes the inventory, where the campaign says so");
+	click.zooms = true;
+	CHECK(act() == Act::EndZoom, "or no zoom after all");
+	click.right = false;
+	CHECK(act() == Act::Zoom, "the place to zoom in on");
+
+	click = plain;
+	click.held = 1;
+	CHECK(act() == Act::Place, "a swap or the same kind");
+	click.ownPlace = true;
+	CHECK(act() == Act::PutBack, "where it came from");
+	click.ownPlace = false;
+	click.wholePile = true;
+	CHECK(act() == Act::Exchange, "two piles of the sector only change places for this player");
+	click.there = 0;
+	CHECK(act() == Act::Shift, "and one lies elsewhere");
+	click.here = false;
+	CHECK(says() == Say::NotThereToDrop, "nobody drops into another sector");
+	click = plain;
+	click.held = 1;
+	click.right = true;
+	CHECK(act() == Act::None, "no box of something the cursor's item does not fit");
+	click.fits = true;
+	CHECK(act() == Act::Box, "but of something it goes on");
+}
+
+void SlotClicks()
+{
+	CoopClientSlotClick click;
+	click.there = 2;
+	click.mine = true;
+	const auto act = [&] { return PlanCoopClientSlotClick(click).act; };
+	const auto says = [&] { const auto deed = PlanCoopClientSlotClick(click); return deed.act == Act::Tell ? deed.words : Say::None; };
+	const CoopClientSlotClick plain = click;
+	CHECK(act() == Act::Lift && PlanCoopClientSlotClick(click).count == 1, "one out of a pocket");
+	click.keys.ctrl = true;
+	CHECK(act() == Act::Across, "Ctrl drops it into the sector");
+	click.battle = true;
+	CHECK(says() == Say::BattleDrop, "but in no battle");
+	click = plain;
+	click.mine = false;
+	CHECK(says() == Say::NotThatMerc, "not out of the other player's pockets");
+	click.held = 1;
+	CHECK(act() == Act::Place, "but into them");
+	click = plain;
+	click.robotWeapon = true;
+	CHECK(says() == Say::RobotWeaponStays, "the robot keeps its gun");
+	click = plain;
+	click.right = click.gunLoaded = click.keys.shift = true;
+	CHECK(act() == Act::Unload, "Shift and the right button empty a gun");
+	click = plain;
+	click.held = 1;
+	click.attaches = true;
+	CHECK(act() == Act::Fit, "an attachment opens what it goes on");
+	click.keys.alt = true;
+	CHECK(act() == Act::Place, "unless Alt swaps them");
+	click.keys = {};
+	click.keys.ctrl = true;
+	CHECK(act() == Act::Merge, "Ctrl fixes it on at once");
+	click.there = 0;
+	CHECK(act() == Act::None, "on nothing it does nothing");
+}
+
+void Rules()
+{
+	CoopClientMapWhereabouts from, to;
+	from.sector = to.sector = {9, 1, 0};
+	to.accessible = true;
+	CHECK(CoopClientMapMayPass(from, to), "two in one sector");
+	to.between = true;
+	CHECK(!CoopClientMapMayPass(from, to), "one on the road");
+	from.between = true;
+	from.assignment = to.assignment = 3;
+	CHECK(CoopClientMapMayPass(from, to), "one squad on the road");
+	from.inVehicle = to.inVehicle = true;
+	from.vehicle = 1;
+	CHECK(!CoopClientMapMayPass(from, to), "not from car to car");
+	to.sector.z = 1;
+	CHECK(!CoopClientMapMayPass(from, to), "nor through the ground");
+	CHECK(CoopClientPoolCooledSeconds(7200, 100) == 1200 && CoopClientPoolCooledSeconds(7200, 0) == 0 &&
+		CoopClientPoolCooledSeconds(7200, 120) == 0 && CoopClientPoolCooledSeconds(60, 100) == 0, "guns cool from the last visit on");
+	CoopClientTipClock tip;
+	CHECK(!tip.over(4, 1000, 300) && !tip.over(4, 1200, 300) && tip.over(4, 1300, 300) && !tip.over(5, 1301, 300) &&
+		!tip.over(-1, 5000, 300), "a tooltip waits for each thing anew");
+}
 }
 
 int main()
@@ -288,6 +439,10 @@ int main()
 	Pages();
 	Orders();
 	Held();
+	Places();
+	PoolClicks();
+	SlotClicks();
+	Rules();
 	if (failures) return 1;
 	std::printf("coop map inventory: passed\n");
 	return 0;

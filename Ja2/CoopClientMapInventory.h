@@ -86,6 +86,9 @@ bool CoopClientMapInventoryCovers(std::int32_t x, std::int32_t y) noexcept;
 std::uint16_t CoopClientMapInventoryHeld() noexcept;
 // Stock selects a merc with an item on the cursor only when that merc could be given it.
 bool CoopClientMapInventoryMayPass(TacticalEntityId merc) noexcept;
+// ... and nobody by the list or the keys whose things could not be shown where another
+// merc's are open now, nor while a stack's popup or the key ring is (ValidSelectableCharForNextOrPrev).
+bool CoopClientMapInventoryMayShow(TacticalEntityId merc) noexcept;
 // Stock runs no time while a sector's inventory is open, and says so. True: it did.
 bool CoopClientMapInventoryHoldsTime() noexcept;
 

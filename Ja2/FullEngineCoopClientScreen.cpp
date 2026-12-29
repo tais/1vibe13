@@ -6663,11 +6663,12 @@ void SynchronizeMapPlot(const CoopSession::CoopCampaignGroups* groups, bool enab
 // Stock's merc keys on the map (S5b): Left, Right, PgUp and PgDn select a
 // merc in the team list (FullEngineCoopClientMapTeam::stepped). A route plot
 // ends (AbortMovementPlottingMode); the selected sector stays, as
-// ChangeSelectedInfoChar leaves it.
+// ChangeSelectedInfoChar leaves it. Not while an item's box is open.
 void StepMapTeam(FullEngineCoopClientMapTeam::Step step, const CoopSession::CoopCampaignGroups* groups) noexcept
 {
+	if (MapTeamShown && CoopClientItemBoxOpen()) return;
 	CancelMapPlot();
-	const std::int32_t row = MapTeamKnown ? MapTeam.stepped(step) : -1;
+	const std::int32_t row = MapTeamKnown ? MapTeam.stepped(step, &CoopClientMapInventoryMayShow) : -1;
 	if (row < 0) return;
 	MapTeam.choose(row);
 	SelectMapTeamSquad(groups);
@@ -9254,6 +9255,8 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		return true;
 	}
 	const auto at = static_cast<std::int32_t>(row);
+	// No routes over a sector's inventory.
+	if (hit.part == Part::Destination && CoopClientSectorInventoryShown()) return true;
 	if (hit.part == Part::Destination && leftRelease)
 	{
 		MapTeam.chooseAmong(at);
@@ -9328,6 +9331,7 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 	}
 	if (hit.part == Part::Name || hit.part == Part::Location)
 	{
+		if (leftRelease && !CoopClientMapInventoryMayShow(MapTeam.actor(row))) return true;
 		if (leftRelease) MapTeam.clickName(MapTeamReplica, row, false);
 		else MapTeam.rightClickName(MapTeamReplica, row, false);
 		// In the wide layout the inventory is always there.
@@ -9364,6 +9368,20 @@ void RequestMapContract(const FullEngineCoopClientRuntime& runtime) noexcept
 	if (member != nullptr && MapContractAllowed(runtime) && FullEngineCoopClientMapContractReady() &&
 		MapTeamRowY(member->actor, MapContractRowY))
 		(void)MapContract.openFor(*member, gusMouseXPos, gusMouseYPos);
+}
+
+// Stock's inventories over the map. Whoever opens the sector's plots no route any more and
+// puts no landing zone down (stock's key U).
+bool HandleMapInventoryInput(const InputAtom& event) noexcept
+{
+	const bool before = CoopClientSectorInventoryShown();
+	if (!HandleCoopClientMapInventoryInput(event)) return false;
+	if (!before && CoopClientSectorInventoryShown())
+	{
+		CancelMapPlot();
+		if (MapLanding.choosing()) ShowMapLandingNote(MapLanding.cancel(), {}, {});
+	}
+	return true;
 }
 
 // Nothing lies over the map that has the mouse and the keys.
@@ -11479,7 +11497,7 @@ void HandleFullEngineCoopClientInput() noexcept
 			// ends a plotted route and the question about leaving before it closes them.
 			if (!CampaignHireInput.open() && !(event.usEvent == KEY_DOWN && event.usParam == ESC &&
 					(MapPlot.plotting() || RetirementConfirmation.pending())) &&
-				HandleCoopClientMapInventoryInput(event)) continue;
+				HandleMapInventoryInput(event)) continue;
 			// The leader's right click on stock's clock offers the time controls
 			// to the other player in stock's YES/NO box (S5d); stock's clock
 			// takes only the left button.
