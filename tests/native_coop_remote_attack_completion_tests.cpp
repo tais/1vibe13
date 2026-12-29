@@ -1196,6 +1196,11 @@ int main(int argc, char** argv)
         guiPendingOverrideEvent = LU_BEGINUILOCK;
         BeginTeamTurn(OUR_TEAM);
         CHECK(!PauseStateLocked() && !GamePaused(), "the players' turn releases stock's interface lock and the clock");
+        // A theft or a search locks the interface of the merc it makes the selected
+        // one, for as long as the order takes. Nobody would release that here.
+        CHECK(IsJa2TacticalTurnBasedCombat() && GetJa2TacticalCurrentTeam() == gbPlayerNum, "it is the players' own turn");
+        (void)UIHandleLABeginLockOurTurn(nullptr);
+        CHECK(!PauseStateLocked() && !GamePaused(), "an order on the players' own turn takes no interface lock on the server");
         CHECK(guiPendingOverrideEvent != LU_BEGINUILOCK, "the lock queued at the turn change does not come back a frame later");
         CHECK(GetJa2PendingInterrupt() == DISABLED_INTERRUPT && IsJa2TacticalCombatActive() &&
             gTacticalStatus.bConsNumTurnsNotSeen == 0,

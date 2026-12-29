@@ -11408,8 +11408,12 @@ file(READ "${SOURCE_ROOT}/Ja2/DedicatedCoopWorldUse.cpp" coop_world_use_server_s
 strip_cxx_comments(coop_world_use_server_source coop_world_use_server_code)
 require_ordered_fragments(coop_world_use_server_code
   "The server must check who uses the world, ask stock again, and drop a question once it is about nothing"
-  "bool PlayersMayAct(const CoopBookView& view) noexcept"
+  "TacticalActor* Ready(const CoopBookView& view, const TacticalEntityId& id, CoopBookAnswer& answer)"
+  "const DedicatedCoopTacticalJa2LiveState live(GetGameContext());"
+  "DedicatedCoopPlayersPaused() || !live.captureTurn(turn) || !turn.worldLoaded ||"
+  "turn.sharedDecisionPending || turn.pendingCombatActions != 0 || turn.interruptPending ||"
   "TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;"
+  "!state.controllable)"
   "bool Holds(const StealOffer& offer)"
   "bool Holds(const ParleyOffer& offer)"
   "void DropOldQuestions()"
@@ -54818,7 +54822,11 @@ require_ordered_fragments(coop_interface_lock_source
   "UINT32 UIHandleLUIBeginLock( UI_EVENT *pUIEvent )"
   "if ( gfDedicatedServer && !is_networked && IsJa2TacticalTurnBasedCombat() )"
   "return( GAME_SCREEN );" "gfDisableRegionActive = TRUE;" "LockPauseState( 16 );"
-  "UINT32 UIHandleLUIEndLock( UI_EVENT *pUIEvent )")
+  "UINT32 UIHandleLUIEndLock( UI_EVENT *pUIEvent )"
+  "UINT32 UIHandleLABeginLockOurTurn( UI_EVENT *pUIEvent )"
+  "if ( gfDedicatedServer && !is_networked && IsJa2TacticalTurnBasedCombat() )"
+  "return( GAME_SCREEN );" "gfUserTurnRegionActive = TRUE;" "LockPauseState( 17 );"
+  "UINT32 UIHandleLAEndLockOurTurn( UI_EVENT *pUIEvent )")
 file(READ "${SOURCE_ROOT}/Tactical/Overhead.cpp" coop_undefined_interrupt_source)
 require_ordered_fragments(coop_undefined_interrupt_source
   "An interrupt without its own resolve point must resolve for the merc who paid, not for a selection the server lacks"

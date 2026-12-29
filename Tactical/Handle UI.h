@@ -363,6 +363,7 @@ void UnSetUIBusy( SoldierID ubID );
 
 UINT32 UIHandleLUIEndLock( UI_EVENT *pUIEvent );
 UINT32 UIHandleLUIBeginLock( UI_EVENT *pUIEvent );
+UINT32 UIHandleLABeginLockOurTurn( UI_EVENT *pUIEvent );
 void CheckForDisabledRegionRemove( );
 
 void BeginDisplayTimedCursor( UINT32 uiCursorID, UINT32 uiDelay );

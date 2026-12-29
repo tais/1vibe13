@@ -3,6 +3,8 @@
 // whom, what ends them, and that no box ever opens here.
 #include "DedicatedCoopWorldUse.h"
 
+#include "DedicatedCoopPlayerPause.h"
+
 #include "Animation Control.h"
 #include "Animation Data.h"
 #include "Campaign Types.h"
@@ -14,7 +16,9 @@
 #include "Interface Panels.h"
 #include "Item Types.h"
 #include "Items.h"
+#include "MemMan.h"
 #include "Overhead.h"
+#include "PATHAI.H"
 #include "Points.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
@@ -22,23 +26,32 @@
 #include "Squads.h"
 #include "TacticalActor.h"
 #include "TacticalActorInteractions.h"
+#include "TacticalActorPendingActionTypes.h"
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalInterruptHost.h"
 #include "TacticalWorldAdapter.h"
+#include "Game Clock.h"
+#include "Structure Wrap.h"
+#include "TileDat.h"
 #include "World Tile Map.h"
+#include "WorldDat.h"
 #include "connect.h"
 #include "random.h"
 #include "renderworld.h"
 #include "soldier profile type.h"
 #include "strategic.h"
 #include "strategicmap.h"
+#include "structure.h"
+#include "tiledef.h"
 #include "worlddef.h"
+#include "worldman.h"
 
 #include <Engine/Core/SimulationRandom.h>
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <map>
 #include <vector>
 
@@ -48,6 +61,8 @@ BOOLEAN gfDedicatedServerProcessFailed = FALSE, gfDontUseDDBlits = FALSE;
 bool g_bUseXML_Structures = false;
 CHAR8 gzCommandLine[100] = {};
 extern BOOLEAN gfInMsgBox;
+extern UINT16 gubAnimSurfaceIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
+extern UINT16 gubAnimSurfaceItemSubIndex[TOTALBODYTYPES][NUMANIMATIONSTATES];
 void ShutdownWithErrorBox(const CHAR8* message)
 {
 	std::fprintf(stderr, "ShutdownWithErrorBox: %s\n", message ? message : "");
@@ -220,6 +235,24 @@ int main()
 	ivan.vitals().health() = OKLIFE - 1;
 	CHECK(Refuses(place({ivanId, Middle() + 3, 0, false}), CoopUseReason::Unavailable), "whoever is down uses nothing");
 	ivan.vitals().health() = 100;
+
+	// The moment is every other order's: nothing under way, no box open to both, a game that
+	// runs, and a merc who is there to fight.
+	const auto idle = [&] { return Refuses(place({ivanId, Middle() + 3, 0, false}), CoopUseReason::NothingThere); };
+	RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 1);
+	CHECK(place({ivanId, Middle() + 3, 0, false}).outcome == CoopBookOutcome::NotNow, "not while a shot is under way");
+	Turn(OUR_TEAM);
+	CHECK(idle(), "but after it");
+	gTacticalStatus.fAutoBandageMode = TRUE;
+	CHECK(place({ivanId, Middle() + 3, 0, false}).outcome == CoopBookOutcome::NotNow, "not while the squad bandages itself");
+	gTacticalStatus.fAutoBandageMode = FALSE;
+	CHECK(BeginDedicatedCoopPlayerPause(PeerIdentity{}, L"One") &&
+		place({ivanId, Middle() + 3, 0, false}).outcome == CoopBookOutcome::NotNow, "not while a player has paused the game");
+	EndDedicatedCoopPlayerPause("the test goes on");
+	ivan.assignment().current() = DOCTOR;
+	CHECK(Refuses(place({ivanId, Middle() + 3, 0, false}), CoopUseReason::Unavailable), "a doctor at work is not on the field");
+	ivan.assignment().current() = FIRST_SQUAD;
+	CHECK(idle(), "and back in the squad is");
 	CHECK(Refuses(SearchDedicatedCoopTile(one, Tile(CoopWorldUseOrder::Search, {ivanId, Middle() + 3, 1, false})), CoopUseReason::NotPossible),
 		"no hand reaches the roof");
 	CHECK(Refuses(RunDedicatedCoopJump(one, Tile(CoopWorldUseOrder::Jump, {ivanId, Middle() + 9, 0, true})), CoopUseReason::NotPossible),
@@ -382,6 +415,207 @@ int main()
 	CHECK(first.questions.parleys.size() == 1 && first.questions.parleys[0].merc == ivanId, "a word to an enemy asks the player");
 	CHECK(!gfInMsgBox, "no box opened on the server");
 
+	// What an order sets going. From here on there is ground to walk on, people are found on
+	// their tiles, and stock's animations have a picture.
+	gubWorldMovementCosts = static_cast<UINT8 (*)[MAXDIR][2]>(MemAlloc(static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2));
+	if (!gubWorldMovementCosts) return 1;
+	std::memset(gubWorldMovementCosts, TRAVELCOST_FLAT, static_cast<std::size_t>(WORLD_MAX) * MAXDIR * 2);
+	CHECK(InitPathAI(), "stock looks for ways");
+	gGameSettings.fOptions[TOPTION_ALT_PATHFINDING] = FALSE;
+	APBPConstants[AP_MAXIMUM] = 100;
+	APBPConstants[AP_MIN_LIMIT] = -100;
+	APBPConstants[AP_MOVEMENT_FLAT] = 4;
+	APBPConstants[AP_GET_WOUNDED_DIVISOR] = 4;
+	APBPConstants[BP_RATIO_RED_PTS_TO_NORMAL] = 100;
+	APBPConstants[AP_STEAL_ITEM] = 14;
+	APBPConstants[AP_PICKUP_ITEM] = 8;
+	APBPConstants[AP_JUMP_OVER] = 6;
+	APBPConstants[AP_START_FIRST_AID] = 5;
+	APBPConstants[AP_WATERTAP] = 20;
+	static ETRLEObject frames[8]{};
+	static SGPVObject picture{};
+	picture.usNumberOfObjects = 8;
+	picture.pETRLEObject = frames;
+	static AnimationSurfaceType kept[NUMANIMATIONSURFACETYPES];
+	for (int index = 0; index < NUMANIMATIONSURFACETYPES; ++index)
+	{
+		AnimationSurfaceType& surface = gAnimSurfaceDatabase[index];
+		kept[index] = surface;
+		surface.hVideoObject = &picture;
+		surface.uiNumDirections = 8;
+		surface.uiNumFramesPerDir = 1;
+		surface.bStructDataType = NO_STRUCT;
+		surface.bProfile = -1;
+	}
+	for (int animation = 0; animation < NUMANIMATIONSTATES; ++animation)
+	{
+		gubAnimSurfaceIndex[REGMALE][animation] = 0;
+		gubAnimSurfaceItemSubIndex[REGMALE][animation] = INVALID_ANIMATION;
+	}
+	static STRUCTURE bodies[3]{};
+	const auto stands = [&](TacticalActor& who, STRUCTURE& body, INT32 tile) {
+		if (GetMapElement(who.position().gridNo()).pStructureHead == &body) GetMapElement(who.position().gridNo()).pStructureHead = nullptr;
+		who.position().gridNo() = tile;
+		who.pathing().destinationGrid() = who.pathing().finalDestinationGrid() = tile;
+		who.pathing().pathIndex() = who.pathing().pathSize() = 0;
+		who.pendingAction().clearAction();
+		who.animationIntent().clearPendingAnimations();
+		who.animationActivity().reset();
+		who.animationPlayback().state() = STANDING;
+		who.animationPlayback().surface() = 0;
+		who.movement().mode() = WALKING;
+		who.actionPoints().current() = 90;
+		who.morale().morale() = 60;
+		body.fFlags = STRUCTURE_PERSON;
+		body.usStructureID = who.identity().id().i;
+		body.sGridNo = tile;
+		GetMapElement(tile).pStructureHead = &body;
+	};
+	// Back to a quiet moment, everybody at ease on a tile of their own.
+	const auto quiet = [&](INT32 guardTile, INT32 foxTile) {
+		Turn(OUR_TEAM);
+		stands(ivan, bodies[0], Middle());
+		stands(fox, bodies[1], foxTile);
+		stands(guard, bodies[2], guardTile);
+		ivan.inventory()[HANDPOS].initialize();
+	};
+	// Stock locks the interface of the selected merc for what they do. On the server that
+	// would stop the clock, and every save with it.
+	const auto unlocked = [] { return !PauseStateLocked() && !GamePaused(); };
+
+	quiet(Middle() + 1, Middle() + 20);
+	CHECK(WhoIsThere2(Middle() + 1, 0) == guard.identity().id(), "the guard is found on their tile");
+	CHECK(PriceDedicatedCoopWorldUse(ivan, CoopPointerAsk::Steal, Middle() + 1, from, cost) && from == Middle() && cost >= 14,
+		"what a theft costs from beside them");
+	const INT32 beside = cost;
+	guard.awareness().visibility() = -1;
+	CHECK(!PriceDedicatedCoopWorldUse(ivan, CoopPointerAsk::Steal, Middle() + 1, from, cost), "nobody hears by the price that somebody unseen is there");
+	guard.awareness().visibility() = 1;
+	CHECK(steal(guardId).outcome == CoopBookOutcome::Applied && (ivan.animationPlayback().state() == STEAL_ITEM ||
+		ivan.animationIntent().pendingAnimation() == STEAL_ITEM), "the thief beside the enemy reaches out");
+	CHECK(unlocked() && gusSelectedSoldier == NOBODY, "and locks nothing on the server");
+
+	quiet(Middle() + 5, Middle() + 20);
+	CHECK(PriceDedicatedCoopWorldUse(ivan, CoopPointerAsk::Steal, Middle() + 5, from, cost) && PythSpacesAway(from, Middle() + 5) == 1 &&
+		cost > beside, "from farther away the walk comes with it");
+	CHECK(steal(guardId).outcome == CoopBookOutcome::Applied && ivan.pendingAction().action() == MERC_STEAL &&
+		ivan.pendingAction().secondaryData() == Middle() + 5, "the thief walks up first");
+	CHECK(unlocked(), "nor does the walk lock anything");
+	quiet(Middle() + 5, Middle() + 20);
+	ivan.actionPoints().current() = 10;
+	CHECK(Refuses(steal(guardId), CoopUseReason::TooFewPoints) && ivan.pendingAction().action() == NO_PENDING_ACTION, "too tired to steal");
+
+	quiet(Middle() + 5, Middle() + 20);
+	const auto search = [&](INT32 tile) { return SearchDedicatedCoopTile(one, Tile(CoopWorldUseOrder::Search, {ivanId, tile, 0, false})); };
+	ivan.morale().morale() = 10;
+	CHECK(Refuses(search(Middle() + 3), CoopUseReason::SaidIt) && ivan.pendingAction().action() == NO_PENDING_ACTION, "in a bad mood nobody searches");
+	ivan.morale().morale() = 60;
+	CHECK(search(Middle() + 3).outcome == CoopBookOutcome::Applied && ivan.pendingAction().action() == MERC_PICKUPITEM &&
+		ivan.pendingAction().primaryData() == NOTHING && ivan.pendingAction().quaternaryData() == Middle() + 3, "stock's search of the ground there");
+	CHECK(unlocked(), "a search locks nothing either");
+
+	quiet(Middle() + 5, Middle() + 20);
+	const auto jump = [&](bool held) { return RunDedicatedCoopJump(one, Tile(CoopWorldUseOrder::Jump, {ivanId, Middle() + 2, 0, held})); };
+	CHECK(Refuses(jump(false), CoopUseReason::NotPossible), "nothing to jump over, and stock's keys are not held");
+	ivan.actionPoints().current() = 5;
+	CHECK(Refuses(jump(true), CoopUseReason::TooFewPoints), "a jump has its price");
+	ivan.actionPoints().current() = 90;
+	CHECK(jump(true).outcome == CoopBookOutcome::Applied && ivan.animationIntent().pendingAnimation() == JUMP_OVER_BLOCKING_PERSON,
+		"with the keys held they jump two tiles");
+	CHECK(unlocked(), "a jump locks nothing");
+
+	// First aid from beside the patient and from farther away.
+	const auto bandage = [&] {
+		Put(ivan.inventory()[HANDPOS], KitItem);
+		ivan.statistics().medical() = 80;
+		fox.vitals().health() = 60;
+		fox.vitals().bleeding() = 20;
+		return aid(CoopSurgeryAsk);
+	};
+	quiet(Middle() + 9, Middle() + 1);
+	CHECK(bandage().outcome == CoopBookOutcome::Applied && ivan.service().hasPartner(), "the medic beside the patient begins");
+	CHECK(unlocked(), "first aid locks nothing");
+	ivan.service() = {};
+	fox.service() = {};
+	quiet(Middle() + 9, Middle() + 5);
+	CHECK(bandage().outcome == CoopBookOutcome::Applied && ivan.pendingAction().action() == MERC_GIVEAID &&
+		ivan.pendingAction().secondaryData() == Middle() + 5, "from farther away they walk up first");
+	fox.vitals().bleeding() = 0;
+	fox.vitals().health() = 100;
+
+	// The Take of the thief's list: the thing changes hands once.
+	const auto carries = [](const TacticalActor& who, UINT16 item) {
+		int count = 0;
+		for (std::size_t slot = 0; slot < who.inventory().size(); ++slot)
+			if (who.inventory()[slot].exists() && who.inventory()[slot].usItem == item) count += who.inventory()[slot].ubNumberOfObjects;
+		return count;
+	};
+	quiet(Middle() + 1, Middle() + 20);
+	Put(guard.inventory()[BIGPOCK1POS], KnifeItem);
+	Put(guard.inventory()[BIGPOCK2POS], CoinItem);
+	const int knives = carries(ivan, KnifeItem);
+	rob();
+	number = first.questions.steals.empty() ? 0 : first.questions.steals[0].number;
+	CHECK(number && take(one, {ivanId, number, {BIGPOCK1POS}}) == CoopBookOutcome::Applied, "the thief takes the knife");
+	CHECK(carries(ivan, KnifeItem) == knives + 1 && !carries(guard, KnifeItem) && carries(guard, CoinItem) == 1, "one knife, in one pair of hands");
+	CHECK(take(one, {ivanId, number, {BIGPOCK1POS}}) == CoopBookOutcome::Stale && carries(ivan, KnifeItem) == knives + 1, "the list was answered");
+
+	// A tap in the wall of the sector: what the page says, what it costs and what it does.
+	const INT32 tapTile = Middle() - 4;
+	static DB_STRUCTURE tapKind{};
+	static DB_STRUCTURE_REF tapRef{};
+	static STRUCTURE tap{};
+	static LEVELNODE tapNode{};
+	const TILE_ELEMENT keptTile = gTileDatabase[0];
+	const INT32 keptTiles = giNumberOfTiles;
+	gTileDatabase[0].fType = FIRSTDECORATIONS;
+	giNumberOfTiles = 1;
+	std::strcpy(gTilesets[giCurrentTilesetID].TileSurfaceFilenames[FIRSTDECORATIONS], "tap.sti");
+	tapKind.usStructureNumber = 3;
+	tapRef.pDBStructure = &tapKind;
+	tap.pDBStructureRef = &tapRef;
+	tap.fFlags = STRUCTURE_GENERIC | STRUCTURE_BASE_TILE | STRUCTURE_OBSTACLE;
+	tap.sGridNo = tapTile;
+	tapNode.pStructureData = &tap;
+	GetMapElement(tapTile).pStructureHead = &tap;
+	GetMapElement(tapTile).pStructHead = &tapNode;
+	std::memset(gubWorldMovementCosts[tapTile], TRAVELCOST_OBSTACLE, MAXDIR * 2);
+	std::strcpy(gInteractiveStructure[0].szTileSetName, "tap.sti");
+	gInteractiveStructure[0].tileindexvector = {3};
+	gInteractiveStructure[0].sActionType = INTERACTIVE_STRUCTURE_WATERTAP;
+	gMaxInteractiveStructureRead = 1;
+	quiet(Middle() + 9, Middle() + 20);
+	for (int look = 0; look < 100000 && first.places.places.empty(); ++look) first.write(one);
+	CHECK(first.places.places.size() == 1 && first.places.places[0].tile == tapTile &&
+		first.places.places[0].action == INTERACTIVE_STRUCTURE_WATERTAP, "the player's cursor learns of the tap");
+	CHECK(PriceDedicatedCoopWorldUse(ivan, CoopPointerAsk::Place, tapTile, from, cost) && PythSpacesAway(from, tapTile) == 1 && cost > 20,
+		"the way to it and the drink");
+	CHECK(place({ivanId, tapTile, 0, false}).outcome == CoopBookOutcome::Applied && ivan.pendingAction().action() == MERC_INTERACTIVEACTION &&
+		ivan.pendingAction().secondaryData() == tapTile && ivan.pendingAction().tertiaryData() == INTERACTIVE_STRUCTURE_WATERTAP,
+		"the merc walks up to it");
+	quiet(Middle() + 9, Middle() + 20);
+	stands(ivan, bodies[0], tapTile + 1);
+	const INT16 before = ivan.actionPoints().current();
+	CHECK(place({ivanId, tapTile, 0, false}).outcome == CoopBookOutcome::Applied && ivan.actionPoints().current() == before - 20,
+		"and drinks from beside it, for stock's points");
+	CHECK(unlocked(), "nothing here locks the server");
+	quiet(Middle() + 1, Middle() + 20);
+	OfferDedicatedCoopParley(ivan, guard);
+	first.write(one);
+	CHECK(first.questions.parleys.size() == 1, "a question stands open as the squad leaves");
+	gMaxInteractiveStructureRead = 0;
+	gTilesets[giCurrentTilesetID].TileSurfaceFilenames[FIRSTDECORATIONS][0] = 0;
+	gTileDatabase[0] = keptTile;
+	giNumberOfTiles = keptTiles;
+	GetMapElement(tapTile).pStructureHead = nullptr;
+	GetMapElement(tapTile).pStructHead = nullptr;
+	for (TacticalActor* actor : {&ivan, &fox, &guard})
+	{
+		GetMapElement(actor->position().gridNo()).pStructureHead = nullptr;
+		actor->animationCache().reset();
+	}
+	for (int index = 0; index < NUMANIMATIONSURFACETYPES; ++index) gAnimSurfaceDatabase[index] = kept[index];
+
 	// Another sector: what was open belongs to the old one.
 	NotifyJa2TacticalWorldLoaded(2);
 	one.worldGeneration = CaptureJa2TacticalWorld().worldGeneration;
@@ -389,6 +623,9 @@ int main()
 	CHECK(first.questions.parleys.empty() && first.questions.steals.empty(), "the old questions are gone");
 
 	InstallDedicatedServerOptions(DedicatedServerOptions{});
+	MemFree(gubWorldMovementCosts);
+	gubWorldMovementCosts = nullptr;
+	ShutDownPathAI();
 	ReleaseWorldTileMap();
 	if (failures) return 1;
 	std::puts("native coop world use tests passed");

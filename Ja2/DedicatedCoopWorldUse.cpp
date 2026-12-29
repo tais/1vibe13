@@ -1,5 +1,9 @@
 #include "DedicatedCoopWorldUse.h"
 
+#include "DedicatedCoopPlayerPause.h"
+#include "DedicatedCoopTacticalHost.h"
+#include "GameContext.h"
+
 #include "Animation Control.h"
 #include "Assignments.h"
 #include "Dialogue Control.h"
@@ -74,15 +78,6 @@ constexpr UINT32 CovertClothes = SOLDIER_COVERT_CIV | SOLDIER_COVERT_SOLDIER;
 
 // ---- who may do what ----
 
-// The players' time to give orders: real time, or their turn with nothing under way.
-bool PlayersMayAct(const CoopBookView& view) noexcept
-{
-	return view.tactical && IsJa2TacticalWorldLoaded() &&
-		(!IsJa2TacticalTurnBasedCombat() || GetJa2TacticalCurrentTeam() == gbPlayerNum) &&
-		GetJa2PendingTacticalCombatActions() == 0 &&
-		CaptureJa2TacticalInterruptProjection().phase != Ja2TacticalInterruptPhase::Resolving;
-}
-
 TacticalActor* InSector(const TacticalEntityId& id) noexcept
 {
 	TacticalActor* const actor = ResolveJa2TacticalEntity(id);
@@ -93,24 +88,32 @@ TacticalActor* InSector(const TacticalEntityId& id) noexcept
 CoopBookAnswer Refused(CoopUseReason why) { return MakeCoopBookAnswer(CoopBookOutcome::Refused, nullptr, static_cast<std::uint32_t>(why)); }
 CoopBookAnswer Applied(std::uint32_t detail = 0) { return MakeCoopBookAnswer(CoopBookOutcome::Applied, nullptr, detail); }
 
-// One of this player's mercs who takes an order now; else what the player hears.
+// One of this player's mercs who takes an order now; else what the player hears. The
+// moment and the merc are the ones every other tactical order asks for
+// (DedicatedCoopTacticalHost): their turn, nothing under way (somebody who walks up to
+// strike counts), no question open to both players, a game that runs, and nobody who is
+// on an assignment.
 TacticalActor* Ready(const CoopBookView& view, const TacticalEntityId& id, CoopBookAnswer& answer)
 {
-	if (!PlayersMayAct(view))
+	const DedicatedCoopTacticalJa2LiveState live(GetGameContext());
+	DedicatedCoopTacticalTurnState turn;
+	if (!view.tactical || DedicatedCoopPlayersPaused() || !live.captureTurn(turn) || !turn.worldLoaded ||
+		turn.sharedDecisionPending || turn.pendingCombatActions != 0 || turn.interruptPending ||
+		(turn.turnBased && turn.inCombat && turn.currentTeam != turn.playerTeam))
 	{
 		answer = MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		return nullptr;
 	}
 	TacticalActor* const merc = view.controls(id) ? InSector(id) : nullptr;
+	DedicatedCoopTacticalActorState state;
 	if (!merc || merc->vitals().health() < OKLIFE || merc->collapseState().tactical() || merc->inventory().size() <= HANDPOS ||
-		merc->animationPlayback().state() >= NUMANIMATIONSTATES ||
-		(merc->status().flags() & (SOLDIER_VEHICLE | SOLDIER_DRIVER | SOLDIER_PASSENGER)))
+		merc->animationPlayback().state() >= NUMANIMATIONSTATES || !live.captureActor(id, state) || !state.exactIdentity ||
+		!state.controllable)
 	{
 		answer = Refused(CoopUseReason::Unavailable);
 		return nullptr;
 	}
-	if (CaptureJa2TacticalInterruptProjection().phase == Ja2TacticalInterruptPhase::Active &&
-		!IsJa2TacticalInterruptActorEligible(id))
+	if (turn.interruptPhase == TacticalInterruptPhase::Active && !state.interruptActionEligible)
 	{
 		answer = MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		return nullptr;
@@ -474,7 +477,15 @@ bool MayJump(TacticalActor& merc, INT32 tile, bool held)
 	return MayJumpTo(&merc, tile, merc.position().level(), held || WalkPoints(merc, tile) < 0, held) != FALSE;
 }
 
+// Whose mercs "Improve gear" is for, as long as stock's function runs.
 const CoopBookView* gearView = nullptr;
+struct GearOf
+{
+	explicit GearOf(const CoopBookView& view) noexcept { gearView = &view; }
+	~GearOf() { gearView = nullptr; }
+	GearOf(const GearOf&) = delete;
+	GearOf& operator=(const GearOf&) = delete;
+};
 BOOLEAN IsTheirMerc(const TacticalActor& merc) { return gearView && gearView->controls(GetJa2TacticalEntityId(merc)); }
 }
 
@@ -850,10 +861,11 @@ CoopBookAnswer RunDedicatedCoopFunction(const CoopBookView& view, const CoopBook
 				return Applied();
 			case CoopUseFunction::ImproveGear:
 				if (IsJa2TacticalCombatActive()) return Refused(CoopUseReason::EnemyNear);
-				gearView = &view;
+			{
+				const GearOf theirs(view);
 				UpdateGear(&IsTheirMerc);
-				gearView = nullptr;
 				return Applied();
+			}
 			case CoopUseFunction::MilitiaDrop:
 			case CoopUseFunction::MilitiaPickUp:
 				if (!gGameExternalOptions.fMilitiaUseSectorInventory) return Refused(CoopUseReason::NotPossible);

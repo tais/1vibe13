@@ -6543,6 +6543,13 @@ UINT32 UIHandleLABeginLockOurTurn( UI_EVENT *pUIEvent )
 	// ( They are mutually exclusive )!
 	UIHandleLUIEndLock( NULL );
 
+	// The co-op server has no player's interface here either. An order makes its
+	// merc the selected one for a moment (a theft, a search), and the lock taken
+	// then would stay: whoever is selected later is not the one who releases it.
+	extern BOOLEAN gfDedicatedServer;
+	if ( gfDedicatedServer && !is_networked && IsJa2TacticalTurnBasedCombat() )
+		return( GAME_SCREEN );
+
 	if ( !gfUserTurnRegionActive )
 	{
 		gfUserTurnRegionActive = TRUE;
