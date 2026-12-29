@@ -321,10 +321,13 @@ work when the enemy came can be called back to a squad, in your own turn.
 | Go into a sector | Select a merc there, then the Tactical button |
 | Hire, buy, insure, read mail | The Laptop button, or L: the whole laptop, as in single player |
 | The campaign's difficulty and settings | V, here and in a sector |
-| Contracts, assignments, sleep | Click the merc's column in the list |
+| Contracts, assignments, sleep | Click the merc's column in the list. For the merc in the panel: C, or the panel's button; Alt+A for the assignment |
+| Give several mercs the same order | Ctrl+click the names (Shift+click: all up to there), or 1 to 0 for a whole squad. Then choose for one of them |
+| The next merc, or the list in another order | Left and Right, or the wheel; F1 to F6 |
+| Mines and cellars | Insert goes up a level and Delete down, or click the four levels beside the filters |
 | Town names, squads, militia | The Towns, Teams and Militia buttons, or W, T and Z |
 | Mines, airspace, items | The Mines, Airspace and Items buttons, or M, A and I |
-| Weather, and what the team has learned | The Weather and Intel buttons, or R and Q |
+| Weather, and what you heard of places | The Weather and Intel buttons, or R and Q |
 | What you know of a sector | Right-click it |
 | Options, help, chat | The Options button or O, H, Y |
 | Save, load | Ctrl+S, Ctrl+L; quick with Alt+S, Alt+L |
@@ -335,7 +338,7 @@ work when the enemy came can be called back to a squad, in your own turn.
 - **Battles:** a retreat leaves the unconscious behind, unless they sit in a vehicle.
 - **In the panels:** the backpack and zip buttons say that they cannot be used yet.
 - **Vehicles:** the trunk stays closed, nobody is run over on purpose, and cars take no stairs.
-- **Map:** only the surface, and no list of the items lying in a sector.
+- **Map:** no list of the items lying in a sector.
 - **Shops and laptop:** no trading with the dealers in Arulco. The laptop hides three sites, also when your settings switch
   them on: rebel command, the briefing room and the encyclopedia.
 - **Loot:** who stands farther away sees a crate open, but not what is in it.

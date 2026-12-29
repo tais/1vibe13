@@ -53,11 +53,9 @@ struct FullEngineCoopClientMapPanelView
 	bool newMail = false;
 	// The filter buttons (S6a), by FullEngineCoopClientMapFilter: whether each
 	// filter is on (its frame) and whether the button works (a disabled one is
-	// hatched, as stock's).
+	// hatched, as stock's). Stock's last three buttons are there only in campaigns
+	// that have such a map (CoopClientMapFilterOffered).
 	std::array<bool, FullEngineCoopClientMapFilterCount> filterOn{}, filterEnabled{};
-	// Stock has the weather's button only where the weather changes, and its
-	// disease button stands before it: both move the buttons behind them.
-	bool weatherButton = false, diseaseButton = false;
 };
 
 // What a point is over. MessageList is stock's message region (the wheel
@@ -67,7 +65,7 @@ enum class FullEngineCoopClientMapPanelHit : std::uint8_t
 {
 	None, Panel, Faster, Slower, Speed, MessageUp, MessageDown, MessageBar, MessageList, Laptop, Tactical, Options, Clock,
 	// The filter buttons (S6a), in FullEngineCoopClientMapFilter's order.
-	Towns, Mines, Teams, Militia, Airspace, Items, Weather, Intel
+	Towns, Mines, Teams, Militia, Airspace, Items, Disease, Weather, Intel
 };
 // A filter button's hit, and the filter a hit is (false for any other part).
 inline FullEngineCoopClientMapPanelHit FullEngineCoopClientMapPanelFilterHit(FullEngineCoopClientMapFilter filter) noexcept

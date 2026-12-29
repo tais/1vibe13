@@ -20,9 +20,9 @@
 //   two pages hold what is worn and in the hands, the other two the pockets, so a shot
 //   sends one small page again and not the whole pack.
 //
-// A player's own mercs are complete (`full`). Of a team mate's merc come the parts the
-// team panel shows: the face and its signs, the bars, the assignment, and what is on the
-// head and in the hands.
+// Every sheet is complete (`full`), for stock's map, which opens over a loaded sector too,
+// shows the whole team in its character panel. The items are complete for a player's own
+// mercs; of a team mate's merc come what is on the head and in the hands.
 //
 // The number of a page is the merc's place in the team; the merc's identity is on it.
 // On the client nobody reads these pages directly: Ja2/CoopClientMercRecords.h keeps them
