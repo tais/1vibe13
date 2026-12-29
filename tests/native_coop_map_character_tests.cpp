@@ -34,6 +34,8 @@
 #include "Item Types.h"
 #include "Items.h"
 #include "LaptopSave.h"
+#include "Map Screen Interface Border.h"
+#include "Map Screen Interface Bottom.h"
 #include "Map Screen Interface Map.h"
 #include "Map Screen Interface.h"
 #include "MemMan.h"
@@ -111,6 +113,7 @@ extern CHAR16 ItemNames[MAXITEMS][80];
 extern BOOLEAN fReDrawFace;
 extern INT32 giCarPortraits[NUM_PROFILES];
 extern MOUSE_REGION gMapStatusBarsRegion;
+extern MOUSE_REGION gCharInfoFaceRegion;
 void initMapViewAndBorderCoordinates(void);
 void RenderCharacterInfoBackground(void);
 void DrawFace(INT16 sCharNumber);
@@ -423,6 +426,9 @@ void Campaign()
 	}
 	Soldier(Healthy).employment().lifeInsurance() = 1;
 	Soldier(Healthy).employment().medicalDeposit() = 700;
+	for (UINT8 trait = 0; trait < 2; ++trait)
+		gMercProfiles[Soldier(Healthy).identity().profile()].bSkillTraits[trait] = static_cast<INT8>(
+			Soldier(Healthy).statistics().skillTrait(trait) = static_cast<UINT8>(trait + 1));
 
 	TacticalActor& wounded = Soldier(Wounded);
 	wounded.vitals().health() = 30;
@@ -487,7 +493,8 @@ void Campaign()
 struct Seen
 {
 	std::vector<PIXEL> dots;
-	std::wstring bars;
+	// What the mouse hears over the three bars, and over the face.
+	std::wstring bars, face;
 };
 
 Seen Look(const SGPRectangle& place)
@@ -502,6 +509,7 @@ Seen Look(const SGPRectangle& place)
 	}
 	if (bytes) UnLockVideoSurface(FRAME_BUFFER);
 	if (gMapStatusBarsRegion.FastHelpText) seen.bars = gMapStatusBarsRegion.FastHelpText;
+	if (gCharInfoFaceRegion.FastHelpText) seen.face = gCharInfoFaceRegion.FastHelpText;
 	return seen;
 }
 
@@ -531,7 +539,9 @@ bool Same(const Seen& stock, const Seen& client, const SGPRectangle& place, std:
 		static_cast<unsigned>(other), left, top, right, bottom);
 	if (stock.bars != client.bars) std::printf("     person %u: stock says \"%ls\", the client \"%ls\"\n", static_cast<unsigned>(person),
 		stock.bars.c_str(), client.bars.c_str());
-	return !other && stock.bars == client.bars;
+	if (stock.face != client.face) std::printf("     person %u: over the face stock says \"%ls\", the client \"%ls\"\n",
+		static_cast<unsigned>(person), stock.face.c_str(), client.face.c_str());
+	return !other && stock.bars == client.bars && stock.face == client.face;
 }
 
 bool Shows(const Seen& seen, UINT32 colour)
@@ -640,6 +650,9 @@ void Levels()
 	iCurrentMapSectorZ = 0;
 	gpUndergroundSectorInfoHead = before;
 
+	// The buttons' places, which the client's bottom panel sets when it loads.
+	InitMapScreenInterfaceBottomCoords();
+	InitMapBorderButtonCoordinates();
 	for (std::int32_t level = 0; level <= 3; ++level)
 	{
 		std::int32_t left = 0, top = 0;
@@ -704,8 +717,17 @@ int Pictures(int width)
 		gCharactersList[person].fValid = TRUE;
 		gCharactersList[person].usSolID = SoldierID{static_cast<UINT16>(person)};
 	}
+	// Stock's words are only kept by a place the mouse can be over.
+	CreateMapStatusBarsRegion();
+	MSYS_DefineRegion(&gCharInfoFaceRegion, static_cast<UINT16>(places.Face.x), static_cast<UINT16>(places.Face.y),
+		static_cast<UINT16>(places.Face.x + places.Face.width), static_cast<UINT16>(places.Face.y + places.Face.height),
+		MSYS_PRIORITY_HIGH, MSYS_NO_CURSOR, MSYS_NO_CALLBACK, MSYS_NO_CALLBACK);
 	std::vector<Seen> stock;
 	for (std::size_t person = 0; person < People; ++person) stock.push_back(StockDraws(person, places.Region));
+	RemoveMapStatusBarsRegion();
+	MSYS_RemoveRegion(&gCharInfoFaceRegion);
+	CHECK(stock[Healthy].bars.find(L"80/80") != std::wstring::npos && !stock[Healthy].face.empty() &&
+		stock[Healthy].face != stock[Wounded].face && stock[Robot].face.empty(), "and words for the mouse");
 	CHECK(Shows(stock[Healthy], FaceColour) && Shows(stock[Car], CarColour), "with a portrait");
 	CHECK((width == 1280) != Shows(stock[Healthy], GunColour), "and the gun in the hand, but in the wide layout");
 	for (std::size_t person = 1; person < People; ++person) CHECK(stock[person].dots != stock[0].dots, "everybody's panel is another one");
