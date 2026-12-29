@@ -484,6 +484,8 @@ int main()
 	};
 	// Back to a quiet moment, everybody at ease on a tile of their own.
 	const auto quiet = [&](INT32 guardTile, INT32 foxTile) {
+		UnLockPauseState();
+		UnPauseGame();
 		Turn(OUR_TEAM);
 		stands(ivan, bodies[0], Middle());
 		stands(fox, bodies[1], foxTile);

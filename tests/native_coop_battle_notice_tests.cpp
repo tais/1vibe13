@@ -188,6 +188,7 @@ int main(int argc, char** argv)
 		left.roster().active() = left.roster().inSector() = TRUE;
 		left.roster().team() = OUR_TEAM;
 		left.vitals().health() = left.vitals().maximumHealth() = 80;
+		gTacticalStatus.Team[OUR_TEAM].bFirstID = gTacticalStatus.Team[OUR_TEAM].bLastID = SoldierID{0};
 		for (const bool fighting : {true, false})
 		{
 			RestoreJa2TacticalTurnState(fighting ? ACTIVE | TURNBASED | INCOMBAT : ACTIVE | TURNBASED, OUR_TEAM, 0);

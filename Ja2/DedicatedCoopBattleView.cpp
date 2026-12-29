@@ -18,6 +18,7 @@
 #include "Overhead.h"
 #include "PATHAI.H"
 #include "Points.h"
+#include "Simulation Commands.h"
 #include "Soldier Profile Constants.h"
 #include "Soldier Profile.h"
 #include "soldier profile type.h"
@@ -316,14 +317,18 @@ void BuildPointer(const CoopTacticalPreviewResult& answered, TacticalActor& merc
 			// UIOKMoveDestination, on the merc's own level: what is hidden there stays so.
 			BOOLEAN visible = FALSE;
 			const bool secret = DoesGridNoContainHiddenStruct(request.destination, &visible) && !visible;
-			if (!secret && (!NewOKDestination(&merc, request.destination, FALSE, merc.position().level()) ||
+			// Whoever drives moves the vehicle: its way, not that of the merc inside.
+			TacticalEntityId body = request.shooter;
+			std::uint16_t gait = CoopMoveGait(request.aim);
+			TacticalActor* const mover = TacticalMoverFor(request.shooter, body, gait) ? ResolveJa2TacticalEntity(body) : nullptr;
+			if (!secret && (!mover || !NewOKDestination(mover, request.destination, FALSE, mover->position().level()) ||
 					(merc.status().hasAny(SOLDIER_ROBOT) && !TacticalActorRobotics::canBeControlled(merc))))
 				AddFlag(pointer, true, CoopPointerCannotMove);
 			// No price means no way: do not look for it a second time.
-			else if (answered.computed)
+			else if (mover && answered.computed)
 			{
 				const WalkBackwardsScope way((request.aim & CoopMoveBackwards) != 0);
-				AddPath(pointer, merc, request.destination, CoopMoveGait(request.aim));
+				AddPath(pointer, *mover, request.destination, gait);
 			}
 			return;
 		}

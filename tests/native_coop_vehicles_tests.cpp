@@ -4,6 +4,7 @@
 // is the car in a loaded sector, and one more how it leaves that through stock's exit menu.
 // Each case runs in its own process.
 #include "DedicatedCoopVehicles.h"
+#include "DedicatedCoopBattleView.h"
 #include "DedicatedCoopCampaignGroups.h"
 #include "DedicatedCoopExitGrid.h"
 #include "DedicatedCoopRoutes.h"
@@ -63,6 +64,9 @@
 #include "worlddef.h"
 #include "worldman.h"
 #include <Engine/Core/SimulationRandom.h>
+#include <Multiplayer/CoopBattleView.h>
+#include <Multiplayer/CoopBook.h>
+#include <Multiplayer/CoopTacticalPreview.h>
 #include <vfs/Core/Location/vfs_directory_tree.h>
 #include <vfs/Core/vfs.h>
 #include <vfs/Core/vfs_init.h>
@@ -433,6 +437,31 @@ int InSector(bool menu)
 	CHECK(TacticalMoverFor(otherId, moves, mode = RUNNING) && moves == otherId && mode == RUNNING, "everybody else walks");
 	gGameExternalOptions.fAllowDrivingVehiclesInTactical = FALSE;
 	CHECK(!TacticalMoverFor(id, moves, mode), "unless cars stay where they are");
+	// The cursor over open ground asks about the car as well, not about the merc who sits in it.
+	const auto cannotMove = [&](TacticalEntityId who) {
+		using namespace CoopSession;
+		CoopTacticalPreviewResult asked;
+		asked.request.requestId = 5;
+		asked.request.shooter = who;
+		asked.request.destination = middle + 6;
+		asked.request.kind = CoopTacticalPreviewKind::Move;
+		asked.request.aim = WALKING;
+		CoopBookView view;
+		view.tactical = true;
+		view.player[0] = 1;
+		RememberDedicatedCoopPointer(view.player, asked);
+		CoopBookPublisher book;
+		WriteDedicatedCoopBattlePointer(view, book);
+		CoopBattlePointer answer;
+		book.flush(TransportPeer{}, 1, [&](const std::uint8_t* wire, std::size_t size) {
+			CoopBookPage sent;
+			if (DecodeCoopBookPage(wire, size, sent) && sent.chapter == CoopBookChapter::BattleView && sent.number == CoopBattlePointerPage)
+				(void)ReadCoopBattlePointer(sent.bytes, answer);
+			return true;
+		});
+		return answer.requestId == 5 && (answer.flags & CoopPointerCannotMove) != 0;
+	};
+	CHECK(cannotMove(id) && !cannotMove(otherId), "the cursor says so to the driver, and to nobody on foot");
 	gGameExternalOptions.fAllowDrivingVehiclesInTactical = TRUE;
 
 	CHECK(!ready(id, Use::Seat, 0) && ready(id, Use::Seat, 2) && run() && page()[2] == id && !page()[0].valid(), "to the back seat");
