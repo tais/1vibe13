@@ -441,6 +441,8 @@ void Close(People& people) noexcept
 	people.rows.clear();
 	people.chosen.clear();
 	people.row = -1;
+	// The laptop puts the campaign's own options into stock's: they are asked for anew.
+	people.rules = 0;
 	people.repository = nullptr;
 	people.own.reset();
 	BindMapCharacterArrivalHost(nullptr);

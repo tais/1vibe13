@@ -827,6 +827,27 @@ void Death(INT32 grid)
 	CHECK(GetJa2SoldierRepository().resolve(0)->roster().active(), "the soldier himself is the server's business");
 }
 
+// Stock's laptop fills stock's data with the campaign's own options, soldiers and packs. What the
+// panels had there goes before it, and is made anew for the next battle.
+void BackFromTheLaptop(INT32 grid)
+{
+	std::puts("back from the laptop");
+	const TacticalWorldSnapshot battle = Battle(grid, OUR_TEAM, 0);
+	View.snapshot = &battle;
+	View.merc = {};
+	View.selected = Id(1);
+	++View.revision;
+	ReleaseCoopClientStockPanels();
+	CHECK(!CoopClientStockPanelsShown() && !TacticalPanelHosted() && CoopClientMercSheet(Id(1)) == nullptr &&
+		!GetJa2SoldierRepository().resolve(1)->inventory()[HANDPOS].exists(), "nothing of the panels is left in stock's data");
+	gGameOptions.ubSquadSize = 10;
+	CHECK(GetCoopClientMercRecords().take(&PageOf), "the same pages are news again");
+	std::int32_t x = 0, y = 0;
+	CHECK(Frame() && CoopClientStockPanelMercPoint(Id(1), x, y) && Shows(x, y, FaceColour) && Shows(gTEAM_FirstHandInv[0], GunColour),
+		"the panel, with the face and the gun of the one who stands first now");
+	CHECK(gGameOptions.ubSquadSize == (SCREEN_WIDTH == 640 ? 6 : SCREEN_WIDTH == 1280 ? 10 : 8), "as many places as this screen has room for");
+}
+
 int Run(int argc, char** argv)
 {
 	const int width = argc > 1 ? std::atoi(argv[1]) : 1024;
@@ -910,6 +931,7 @@ int Run(int argc, char** argv)
 	Riders(grid);
 	MercPanel(grid);
 	Death(grid);
+	BackFromTheLaptop(grid);
 
 	CloseCoopClientStockPanels();
 	CHECK(!CoopClientStockPanelsShown() && !CoopClientStockPanelsAt(SCREEN_WIDTH / 2, SCREEN_HEIGHT - 5) && !TacticalPanelHosted() &&

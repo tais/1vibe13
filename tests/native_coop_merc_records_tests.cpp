@@ -335,6 +335,14 @@ int main()
 	CHECK(records->take(&PageOf) && merc.statistics().strength() == 72 &&
 		merc.statProgress().changedAt(SoldierStatProgressComponent::Stat::Strength) != 0, "a new gain shines, by this client's clock");
 
+	// Stock's laptop empties the list of the packs' contents when it opens and when it closes. The
+	// records go before that, and the very same pages are news afterwards.
+	records->clear();
+	CHECK(LBEArray.empty() && !records->sheet(id) && !merc.inventory()[HANDPOS].exists() && !merc.inventory()[BPACKPOCKPOS].exists(),
+		"forgotten records leave nothing in stock's lists");
+	CHECK(records->take(&PageOf) && LBEArray.size() == 1 && WriteCoopMercItems(worn(), BIGPOCK1POS) == WriteCoopMercItems(after, BIGPOCK1POS) &&
+		merc.statistics().strength() == 72, "and everything is there again, the pack with its contents too");
+
 	// The server starts again: its pages count from the start, also up to a number this client has seen.
 	better.stats[CoopMercSheet::Strength] = 73;
 	better.changed[CoopMercSheet::Strength] = 9000;

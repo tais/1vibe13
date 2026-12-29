@@ -8,6 +8,7 @@
 #include "CoopClientMapLevels.h"
 #include "CoopClientMapPeople.h"
 #include "CoopClientMercRecords.h"
+#include "CoopClientStockPanels.h"
 #include "DedicatedCoopAssignment.h"
 #include "DedicatedCoopCampaignTeam.h"
 #include "DedicatedCoopMapCharacter.h"
@@ -835,6 +836,14 @@ int Pictures(int width)
 	CHECK(!CoopClientMapPeopleShown() && !CoopClientMapCharacterShown() && Buttons() == buttons && bSelectedInfoChar == -1 &&
 		!gCharactersList[0].fValid && !Soldier(Healthy).roster().active() && !pVehicleList && !ubNumberOfVehicles &&
 		GetWorldTotalMin() == 1440 && MapCharacterHostArrival(Soldier(OnTheRoad)) == 0, "at the end all is as before");
+
+	// Stock's laptop takes the soldiers' places and the packs' contents for its copy of the campaign.
+	std::puts("back from the laptop");
+	ReleaseCoopClientStockPanels();
+	CHECK(!CoopClientMercSheet(healthy) && GetCoopClientMercRecords().take(&PageOf), "nothing of the mercs was left, and their pages are news again");
+	(void)show(Healthy, true);
+	CHECK(Same(stock[Healthy], Look(places.Region), places.Region, Healthy), "the map's people come back as they were");
+	CloseCoopClientMapPeople();
 
 	// The map over a loaded sector, whose soldiers the battle's picture goes on changing.
 	std::puts("the same over a loaded sector");

@@ -23,6 +23,7 @@
 #include "CoopClientMapPeople.h"
 #include "CoopClientMercRecords.h"
 #include "CoopClientStockPanels.h"
+#include "CoopClientStockScreens.h"
 #include "FullEngineCoopClientWalkPolicy.h"
 
 #include "GameSettings.h"
@@ -1229,6 +1230,19 @@ bool SameAttempt(const CoopSession::CoopTacticalStateIdentity& left,
 }
 }
 
+namespace
+{
+// Stock's laptop puts the campaign's mercs into the soldier table that a sector needs for its
+// own people, so a loaded sector goes away while the laptop is open. After that it is loaded
+// again when the player goes back to it, not already behind the map.
+bool SectorPutAway() noexcept
+{
+	static bool away = false;
+	away = CoopClientStockScreenOpen() || (away && FullEngineCoopClientMapViewOpen());
+	return away;
+}
+}
+
 bool SynchronizeFullEngineCoopClientPresentation() noexcept
 {
 	PresentationComposition& composition = Composition();
@@ -1236,6 +1250,7 @@ bool SynchronizeFullEngineCoopClientPresentation() noexcept
 	if (!GetFullEngineCoopClientRuntime().presentationView(view) ||
 		view.snapshot == nullptr || view.mapPlan == nullptr ||
 		view.resynchronizing ||
+		SectorPutAway() ||
 		// The map's zoom or the last sector's fade is not over yet.
 		CoopClientSceneHoldsSectorLoad())
 	{
@@ -1477,6 +1492,8 @@ const char* GetFullEngineCoopClientPresentationFailureDetail() noexcept
 
 void ShutdownFullEngineCoopClientPresentation() noexcept
 {
+	// A scene takes the screen from the laptop as well.
+	CloseCoopClientStockScreen();
 	PresentationComposition& composition = Composition();
 	composition.host.reset(composition.adapter);
 	composition.result =
