@@ -1340,6 +1340,14 @@ int TestSpeech()
 	CHECK(CoopClientHasName(seen) && !CoopClientSaysALine(seen), "a person with a name has the talk panel");
 	seen.profile = 0;
 	CHECK(CoopClientHasName(seen), "the first profile is a person too");
+	seen.team = ENEMY_TEAM; seen.profile = NO_PROFILE; seen.presentation.bodyType = REGMALE;
+	CHECK(CoopClientMayGiveUp(seen) && !CoopClientSaysALine(seen), "an enemy soldier talks about giving up only");
+	seen.presentation.bodyType = TANK_NW;
+	CHECK(!CoopClientMayGiveUp(seen), "a tank does not");
+	seen.presentation.bodyType = REGMALE; seen.profile = 57;
+	CHECK(!CoopClientMayGiveUp(seen), "nor an enemy with a name");
+	seen.team = CIV_TEAM; seen.profile = NO_PROFILE;
+	CHECK(!CoopClientMayGiveUp(seen), "nor a townsman");
 	history.stop();
 	if (failures) return 1;
 	std::puts("native co-op speech tests passed");

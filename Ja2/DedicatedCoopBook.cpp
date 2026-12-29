@@ -30,6 +30,7 @@
 #include "DedicatedCoopMapBoxes.h"
 #include "DedicatedCoopMapDetails.h"
 #include "DedicatedCoopUnderground.h"
+#include "DedicatedCoopWorldUse.h"
 #include <Multiplayer/CoopMapBoxes.h>
 
 #include "DedicatedCoopIntelMap.h"
@@ -93,6 +94,7 @@ const std::vector<CoopSession::CoopBookChapterRow>& DedicatedCoopBookChapters()
 		{CoopSession::CoopBookChapter::Speech, 0, &WriteDedicatedCoopSpeech},
 		{CoopSession::CoopBookChapter::BattleMenus, 200, WriteDedicatedCoopBattleMenus},
 		{CoopSession::CoopBookChapter::MapBoxes, 250, &WriteDedicatedCoopMapBoxes},
+		{CoopSession::CoopBookChapter::WorldUse, 100, &WriteDedicatedCoopWorldUse},
 		{CoopSession::CoopBookChapter::Campaign, 0, &WriteDedicatedCoopSections},
 		{CoopSession::CoopBookChapter::Intel, 5000, &WriteDedicatedCoopIntelMap},
 		{CoopSession::CoopBookChapter::Intel, 5000, &WriteDedicatedCoopWeatherMap},
@@ -172,6 +174,16 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopMapBoxesAnswerUpdate, &AnswerDedicatedCoopUpdateBox},
 		{CoopSession::CoopMapBoxesAskToDismiss, &AskDedicatedCoopDismissal},
 		{CoopSession::CoopMapBoxesAnswerGear, &AnswerDedicatedCoopLeavingGear},
+		{CoopSession::CoopWorldUseOrder::Place, &UseDedicatedCoopPlace},
+		{CoopSession::CoopWorldUseOrder::Steal, &RunDedicatedCoopSteal},
+		{CoopSession::CoopWorldUseOrder::TakeStolen, &TakeDedicatedCoopStolen},
+		{CoopSession::CoopWorldUseOrder::Search, &SearchDedicatedCoopTile},
+		{CoopSession::CoopWorldUseOrder::Jump, &RunDedicatedCoopJump},
+		{CoopSession::CoopWorldUseOrder::Function, &RunDedicatedCoopFunction},
+		{CoopSession::CoopWorldUseOrder::Parley, &AnswerDedicatedCoopParley},
+		{CoopSession::CoopWorldUseOrder::Aid, &RunDedicatedCoopAid},
+		{CoopSession::CoopWorldUseOrder::PutAway, &PutDedicatedCoopAway},
+		{CoopSession::CoopWorldUseOrder::Range, &AskDedicatedCoopRange},
 	});
 	return rows;
 }

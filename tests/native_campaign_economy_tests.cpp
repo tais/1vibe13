@@ -224,6 +224,16 @@ int main()
 	walking.roster().inSector() = FALSE;
 	CHECK(!CaptureDedicatedCoopCampaignEconomy(captured) && !captured.roster[0].inSector,
 		"the reader follows an actual actor flag change");
+	const auto assignment = walking.assignment().current();
+	walking.deployment().sectorZ() += 10;
+	auto kept = captured;
+	CHECK(CaptureDedicatedCoopCampaignEconomy(kept) && SameCoopCampaignEconomy(kept, captured), "no sector is ten levels deep");
+	walking.assignment().current() = GATHERINTEL;
+	CHECK(!CaptureDedicatedCoopCampaignEconomy(captured) && captured.roster[0].z == 0 && captured.roster[0].x == 9,
+		"but that is where stock keeps somebody who hides among the enemies: the accounts of everybody go on");
+	walking.assignment().current() = assignment;
+	walking.deployment().sectorZ() -= 10;
+	CHECK(!CaptureDedicatedCoopCampaignEconomy(captured), "back in sight");
 	const auto vehicleProfileType = gMercProfiles[NO_PROFILE].Type;
 	gMercProfiles[NO_PROFILE].Type = PROFILETYPE_AIM;
 	auto quoteEconomy = captured; quoteEconomy.sessionEpoch = 7; quoteEconomy.revision = 8;

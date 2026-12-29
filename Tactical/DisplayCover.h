@@ -2,9 +2,12 @@
 #define _DISPLAY_COVER__H_
 
 #include "types.h"
+#include <string>
 #include <vector>
 
 void DisplayRangeToTarget( TacticalActor *pSoldier, INT32 sTargetGridNo );
+// The same lines, about this person or the tile, for whoever asks.
+void DescribeRangeToTarget( TacticalActor *pSoldier, INT32 sTargetGridNo, TacticalActor *pFullTarget, std::vector<std::wstring>& lines );
 void DisplayCover( BOOLEAN forceUpdate = FALSE);
 
 void SwitchToMercView();

@@ -1739,6 +1739,48 @@ int main()
 		hold(IC_MISC, WIRECUTCURS, ITEM_wirecutters);
 		CHECK(ask(15455, 0) == Answer::NothingThere && PreviewTacticalHandItem(id, 15455, 0, price) && !price.useful,
 			"cutters need a fence");
+		{
+			// A wire of ours under a fence: the cutters see to it first, after stock's
+			// yes and for stock's price of a disarm; without it they cut the fence.
+			const INT32 fenceGrid = NewGridNo(16255, DirectionInc(NORTH));
+			STRUCTURE fence{}; fence.usStructureID = 7; fence.fFlags = STRUCTURE_WIREFENCE; fence.ubWallOrientation = INSIDE_TOP_RIGHT;
+			auto& tile = GetMapElement(fenceGrid);
+			STRUCTURE* const headBefore = tile.pStructureHead; STRUCTURE* const tailBefore = tile.pStructureTail;
+			tile.pStructureHead = tile.pStructureTail = &fence;
+			const INT16 savedCut = APBPConstants[AP_USEWIRECUTTERS], savedDisarm = APBPConstants[AP_DISARM_MINE],
+				savedBreath = APBPConstants[BP_DISARM_MINE];
+			APBPConstants[AP_USEWIRECUTTERS] = 5; APBPConstants[AP_DISARM_MINE] = 9; APBPConstants[BP_DISARM_MINE] = 0;
+			constexpr UINT16 wire = 4;
+			const INVTYPE savedWire = Item[wire];
+			Item[wire] = INVTYPE{};
+			Item[wire].usItemClass = IC_BOMB; Item[wire].usItemFlag2 = ITEM_mine | ITEM_tripwire;
+			const auto itemsBefore = gWorldItems;
+			WORLDBOMB* const bombsBefore = gWorldBombs; const UINT32 bombCount = guiNumWorldBombs;
+			gWorldItems.clear(); gWorldItems.resize(1);
+			gWorldItems[0].fExists = TRUE; gWorldItems[0].sGridNo = fenceGrid;
+			CHECK(CreateItem(wire, 100, &gWorldItems[0].object), "a wire lies under the fence");
+			WORLDBOMB laid{}; laid.fExists = TRUE;
+			gWorldBombs = &laid; guiNumWorldBombs = 1;
+			TacticalHandItemPreview cut;
+			CHECK(ask(fenceGrid, 0) == Answer::Use && use.question == HandItemQuestion::None,
+				"a wire nobody knows of does not stop the cutters, nor give itself away");
+			gWorldItems[0].object[0]->data.ubWireNetworkFlag |= TRIPWIRE_NETWORK_OWNER_PLAYER;
+			CHECK(ask(fenceGrid, 0) == Answer::Asks && asked == HandItemQuestion::DisarmTripwire &&
+				PreviewTacticalHandItem(id, fenceGrid, 0, cut) && cut.useful && cut.actionPointCost == 9,
+				"a known one asks first, and costs what a disarm costs");
+			CHECK(ask(fenceGrid, 0, HandItemQuestion::DisarmTripwire, 1) == Answer::Use && use.answer == 1 &&
+				use.question == HandItemQuestion::DisarmTripwire, "and the yes is enough");
+			gfExplosionQueueActive = TRUE;
+			CHECK(ask(fenceGrid, 0) == Answer::Refused, "nobody touches one that was set off");
+			gfExplosionQueueActive = FALSE;
+			gWorldBombs = bombsBefore; guiNumWorldBombs = bombCount; gWorldItems = itemsBefore;
+			CHECK(ask(fenceGrid, 0, HandItemQuestion::DisarmTripwire, 1) == Answer::NothingThere,
+				"a yes to a wire that is gone does not cut the fence");
+			Item[wire] = savedWire;
+			APBPConstants[AP_USEWIRECUTTERS] = savedCut; APBPConstants[AP_DISARM_MINE] = savedDisarm;
+			APBPConstants[BP_DISARM_MINE] = savedBreath;
+			tile.pStructureHead = headBefore; tile.pStructureTail = tailBefore;
+		}
 		hold(IC_KIT, REPAIRCURS, ITEM_toolkit);
 		CHECK(ask(15455, 0) == Answer::NothingThere, "a tool kit something to mend");
 		actor.inventory()[HANDPOS][0]->data.objectStatus = USABLE - 1;

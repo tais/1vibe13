@@ -148,9 +148,6 @@ HitTestFullEngineCoopClientPresentationInventory(
 // The line of text over what lies on a tile, in the native renderer's translation unit.
 bool DrawFullEngineCoopClientLootCaption(const std::uint16_t* text,
 	const FullEngineCoopClientPassiveUiRect& place) noexcept;
-// From the static item table: the item stabs or punches (an empty hand, item
-// 0, punches), so the action cursor targets an adjacent hostile.
-bool FullEngineCoopClientHandItemIsMelee(std::uint16_t item) noexcept;
 // Stock's item cursor fits a held item onto the one it is placed on when the
 // item data allows it (an attachment onto a gun, a grenade into a launcher;
 // 11.13). A public preflight from item numbers only: the authority repeats the
@@ -165,9 +162,9 @@ bool FullEngineCoopClientItemIsGun(std::uint16_t item) noexcept;
 // Stock's action cursor for the hand item in the weapon mode
 // (GetActionModeCursor: the mode, then Item[].ubCursor), as far as a co-op
 // action takes it: 1 the target cursor of a gun, a throwing knife or a rocket
-// launcher, 2 a blade's or a fist's, 3 a toss or a trajectory launcher, 4 first
-// aid, 5 the item is used on a tile or a person (UseHandItem: cutters, a tool
-// kit, a bomb, handcuffs and so on), 0 none (a bayonet, a miner's X-ray set).
+// launcher, 2 a blade's (also the bayonet under a gun set to it) or a fist's, 3 a
+// toss or a trajectory launcher, 4 first aid, 5 the item is used on a tile or a
+// person (UseHandItem: cutters, a tool kit, a bomb, handcuffs and so on), 0 none.
 std::uint8_t FullEngineCoopClientHandActionKind(std::uint16_t item, std::uint8_t weaponMode) noexcept;
 // Stock's cursor picture (Cursors.h) for an item of kind 5: `useful` when there
 // is something to use it on, `overSomebody` with a person under the mouse (a

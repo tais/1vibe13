@@ -266,6 +266,44 @@ int main()
 	CHECK(UseDedicatedCoopSkill(view, Use(use)).outcome == CoopBookOutcome::Refused, "nobody stands there to be won over");
 	use = {}; use.look = here; use.skill = CoopSkill::Hide;
 	CHECK(UseDedicatedCoopSkill(view, Use(use)).outcome == CoopBookOutcome::Refused, "no hiding here");
+	DedicatedCoopHiding hiding;
+	CHECK(!TakeDedicatedCoopHiding(hiding), "and nothing for the frame loop to do");
+	{
+		// Alone among the enemies, dressed as somebody of the town, and nobody has noticed.
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED, OUR_TEAM, 0);
+		SetJa2TacticalWorldSector(9, 9, 0);
+		SectorInfo[SECTOR(9, 9)].ubNumTroops = 5;
+		fox.deployment().sectorY() = robot.deployment().sectorY() = 8;
+		ivan.featureFlags().primaryFlags() |= SOLDIER_COVERT_CIV;
+		const auto answered = UseDedicatedCoopSkill(view, Use(use));
+		CHECK(answered.outcome == CoopBookOutcome::Applied && ivan.assignment().current() == FIRST_SQUAD,
+			"a merc may go into hiding, and does so when the frame loop says");
+		const auto again = UseDedicatedCoopSkill(view, Use(use));
+		CHECK(DedicatedCoopHidingAccepted() && again.outcome == CoopBookOutcome::NotNow && !again.text.empty(), "once is enough");
+		CHECK(TakeDedicatedCoopHiding(hiding) && hiding.merc == ivanId && hiding.skill == CoopSkill::Hide &&
+			!TakeDedicatedCoopHiding(hiding) && !DedicatedCoopHidingAccepted(), "the frame loop takes the order once");
+		CHECK(DedicatedCoopMayHide(hiding), "nothing changed since");
+		gTacticalStatus.Team[ENEMY_TEAM].bAwareOfOpposition = TRUE;
+		CHECK(!DedicatedCoopMayHide(hiding) && UseDedicatedCoopSkill(view, Use(use)).outcome == CoopBookOutcome::Refused,
+			"nobody vanishes before the eyes of enemies who look for them");
+		gTacticalStatus.Team[ENEMY_TEAM].bAwareOfOpposition = FALSE;
+		fox.deployment().sectorY() = 9;
+		CHECK(!DedicatedCoopMayHide(hiding), "nor beside somebody else of the team");
+		fox.deployment().sectorY() = 8;
+		use.skill = CoopSkill::GatherIntel;
+		view.securedSector = 1;
+		CHECK(UseDedicatedCoopSkill(view, Use(use)).outcome == CoopBookOutcome::NotNow, "nor in a sector the players hold");
+		view.securedSector = 0;
+		CHECK(UseDedicatedCoopSkill(view, Use(use)).outcome == CoopBookOutcome::Applied && DedicatedCoopHidingAccepted(), "asking around as well");
+		DropDedicatedCoopHiding();
+		CHECK(!TakeDedicatedCoopHiding(hiding), "a sector that is gone takes the order with it");
+		SectorInfo[SECTOR(9, 9)].ubNumTroops = 0;
+		CHECK(UseDedicatedCoopSkill(view, Use(use)).outcome == CoopBookOutcome::Refused, "no enemies, no hiding");
+		ivan.featureFlags().primaryFlags() &= ~SOLDIER_COVERT_CIV;
+		fox.deployment().sectorY() = robot.deployment().sectorY() = 9;
+		SetJa2TacticalWorldSector(0, 0, -1);
+		RestoreJa2TacticalTurnState(ACTIVE | TURNBASED | INCOMBAT, OUR_TEAM, 0);
+	}
 	use = {}; use.look = here; use.skill = CoopSkill::RadioOff;
 	ivan.featureFlags().primaryFlags() |= SOLDIER_RADIO_OPERATOR_JAMMING;
 	use.look.merc = foxId;

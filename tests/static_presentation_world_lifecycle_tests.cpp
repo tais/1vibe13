@@ -882,6 +882,16 @@ void TestProductionStaticGeometryReplay()
 				LightShowFlashesForStaticPresentation(nullptr, 0) && fixture.shades(12, 12), "also while the sky changes");
 			Check(geometry.synchronizeLighting(TacticalWorldLightingSnapshot{8}) ==
 					FullEngineCoopClientPresentationStaticGeometryResult::Success && SeenPieces() == dark, "and back");
+			// What a merc carries in the dark: it stays while nothing changes and leaves no trace.
+			const CoopClientPersonalLight carried[]{{"TEST.LHT", 1, false}, {"TEST.LHT", -1, false}, {nullptr, 1, false}};
+			SetCoopClientPersonalLights(carried, 3);
+			ShowCoopClientBattleEvents(900);
+			ShowCoopClientBattleEvents(900);
+			Check(fixture.shades(3, 8), "a merc's own light lights the ground");
+			SetCoopClientPersonalLights(nullptr, 0);
+			ShowCoopClientBattleEvents(900);
+			Check(SeenPieces() == dark, "and goes with them");
+			ClearCoopClientBattleEvents();
 			lamps.count = 1;
 			Check(fixture.drawn() && fixture.shades(3, 8), "the lamp is on again");
 		}

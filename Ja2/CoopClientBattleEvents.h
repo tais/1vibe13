@@ -4,6 +4,7 @@
 #include <Engine/Adapters/JA2/TacticalEntity.h>
 #include <Multiplayer/CoopBook.h>
 
+#include <cstddef>
 #include <cstdint>
 
 class TacticalActor;
@@ -15,6 +16,17 @@ class TacticalActor;
 // Once a frame on every co-op screen: takes the new events out of the server's book (null
 // without a connection) and starts them.
 void ServeCoopClientBattleEvents(const CoopSession::CoopBookStore* book) noexcept;
+// The lights the mercs of the team carry in the dark, for the player who wants to see them
+// (TOPTION_MERC_CASTS_LIGHT): exactly these are shown from the next picture on. The names
+// are kept as pointers.
+struct CoopClientPersonalLight
+{
+	const char* file = nullptr;
+	std::int32_t grid = -1;
+	bool onRoof = false;
+};
+constexpr std::size_t MaximumCoopClientPersonalLights = 40;
+void SetCoopClientPersonalLights(const CoopClientPersonalLight* lights, std::size_t count) noexcept;
 // Once a frame before the tactical world is drawn, with the world it shows.
 void ShowCoopClientBattleEvents(std::uint64_t worldGeneration) noexcept;
 // Over the drawn world: the circles that point at somebody or something and those round a

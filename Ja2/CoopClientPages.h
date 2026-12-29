@@ -28,6 +28,9 @@ bool CoopClientPlayerWanted(const CoopSession::CoopCampaignStatus& status) noexc
 bool OpenCoopClientPage(CoopClientPage page, bool battle) noexcept;
 // Stock's keys for these pages; true when the key was one of them.
 bool TakeCoopClientPageKey(const InputAtom& event, bool battle) noexcept;
+// A key for one of the switches everybody shares (CoopSharedOptions.h): asks the server for
+// the other way. The server tells everybody who changed it.
+void ToggleCoopClientSharedOption(std::uint8_t option) noexcept;
 // The window is being closed. True: this player runs the server and is asked first whether
 // it stops too; the game ends with the answer. Closing it once more ends it at once.
 bool AskCoopHostBeforeClosing() noexcept;

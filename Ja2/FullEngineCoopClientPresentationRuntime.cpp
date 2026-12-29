@@ -34,6 +34,9 @@
 #include "Render Fun.h"
 #include "Soldier Find.h"
 #include "TacticalActor.h"
+#include "TacticalActorLighting.h"
+#include "english.h"
+#include "lighting.h"
 #include "local.h"
 #include "renderworld.h"
 #include "input.h"
@@ -640,6 +643,22 @@ public:
 		return actor.valid() && actors_.directory().authorityActorAt(actor.slot) == actor ? actors_.proxy(actor.slot) : nullptr;
 	}
 
+	// HandlePlayerTogglingLightEffects: what the mercs carry in the dark is for this picture only.
+	void showPersonalLights(const TacticalWorldSnapshot& snapshot) noexcept
+	{
+		std::array<CoopClientPersonalLight, MaximumCoopClientPersonalLights> lights{};
+		std::size_t count = 0;
+		if (gGameSettings.fOptions[TOPTION_MERC_CASTS_LIGHT] && ubAmbientLightLevel >= MIN_AMB_LEVEL_FOR_MERC_LIGHTS)
+			for (const TacticalActorSnapshot& actor : snapshot.actors())
+			{
+				if (count == lights.size()) break;
+				if (actor.team != gbPlayerNum || !actor.active || !actor.inSector || actor.life < OKLIFE) continue;
+				if (TacticalActor* const merc = battleActor(actor.id))
+					lights[count++] = {TacticalActorLighting::personalLightFile(*merc), actor.grid, actor.level > 0};
+			}
+		SetCoopClientPersonalLights(lights.data(), count);
+	}
+
 	void prepareWorldFrame() noexcept
 	{
 		prepareStockPanels();
@@ -650,6 +669,7 @@ public:
 			const std::uint64_t now = FullEngineCoopClientMessageClock();
 			if (showWalk(now)) (void)refreshFocus(*view.snapshot, false, true);
 			followBattle(view.state.worldGeneration, now);
+			showPersonalLights(*view.snapshot);
 			ShowCoopClientBattleEvents(view.state.worldGeneration);
 		}
 		FullEngineCoopClientPresentationLootModel current;
@@ -691,6 +711,41 @@ public:
 			hover = {};
 			return false;
 		}
+		// FindSoldier: with Shift held only somebody on the tile itself counts, so that a
+		// click beside the feet walks there.
+		const bool onTile = _KeyDown(SHIFT) != FALSE;
+		FullEngineCoopClientHoverCycle& cycle = HoverCycle();
+		const std::int32_t tile = onTile || cycle.active() ? tileUnderMouse() : -1;
+		if (!chooseAmong(view, hover, [&](const TacticalActorSnapshot& actor) noexcept {
+				return onTile ? actor.grid == tile : cycle.counts(actor.id); }))
+		{
+			hover = {};
+			return false;
+		}
+		if (!onTile) cycle.chosen(hover.actor.valid(), tile);
+		NameCoopClientVehicle(*view.snapshot, hover);
+		return true;
+	}
+
+	static FullEngineCoopClientHoverCycle& HoverCycle() noexcept
+	{
+		static FullEngineCoopClientHoverCycle cycle;
+		return cycle;
+	}
+
+	static std::int32_t tileUnderMouse() noexcept
+	{
+		SGPPoint mouse{};
+		GetMousePos(&mouse);
+		FullEngineCoopClientPresentationClick under;
+		return ResolveFullEngineCoopClientPresentationClick(mouse.iX, mouse.iY, under) &&
+			under.kind == FullEngineCoopClientPresentationClickKind::WorldGrid ? under.grid : -1;
+	}
+
+	template <class Counts>
+	static bool chooseAmong(const FullEngineCoopClientPresentationView& view, FullEngineCoopClientHoverLabel& hover,
+		Counts counts) noexcept
+	{
 		SGPPoint mouse{};
 		GetMousePos(&mouse);
 		const FullEngineCoopClientPresentationMapPlan* const plan = view.mapPlan;
@@ -698,13 +753,21 @@ public:
 				CapturePresentationViewportTransform(), mouse.iX, mouse.iY,
 				[plan](std::int32_t grid, std::uint16_t& height) noexcept {
 					return LootMapHeight(grid, height, const_cast<FullEngineCoopClientPresentationMapPlan*>(plan));
-				}, hover, &CoopClientBattlePictureBox))
-		{
-			hover = {};
-			return false;
-		}
-		NameCoopClientVehicle(*view.snapshot, hover);
+				}, hover, &CoopClientBattlePictureBox, counts)) return false;
 		return true;
+	}
+
+	bool nextHover() const
+	{
+		FullEngineCoopClientPresentationView view;
+		if (!interfaceReady_ || !GetFullEngineCoopClientRuntime().presentationView(view) ||
+			view.snapshot == nullptr || view.resynchronizing || CoopClientOverheadMapOpen())
+			return false;
+		return HoverCycle().next(tileUnderMouse(), [&view](auto left) {
+			FullEngineCoopClientHoverLabel hover;
+			return chooseAmong(view, hover, [&left](const TacticalActorSnapshot& actor) noexcept { return left(actor.id); })
+				? hover.actor : TacticalEntityId{};
+		});
 	}
 
 	bool captureHover(FullEngineCoopClientHoverLabel& output) const noexcept
@@ -1443,6 +1506,11 @@ bool CaptureFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel
 bool ResolveFullEngineCoopClientPresentationHover(FullEngineCoopClientHoverLabel& output) noexcept
 {
 	return Composition().adapter.resolveHover(output);
+}
+
+bool NextFullEngineCoopClientPresentationHover() noexcept
+{
+	return Composition().adapter.nextHover();
 }
 
 bool CaptureFullEngineCoopClientPresentationDamage(FullEngineCoopClientPassiveDamageNumbers& output) noexcept

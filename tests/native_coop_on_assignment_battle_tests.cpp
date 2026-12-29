@@ -173,6 +173,43 @@ int LeavingAnEscortBehind()
 	return failures ? 1 : 0;
 }
 
+// The squad box for somebody who hides among the enemies: out of hiding, where they
+// vanished, and into the battle that starts.
+int OutOfHiding()
+{
+	using Code = DedicatedCoopAssignmentCode;
+	constexpr auto Squad = static_cast<std::uint8_t>(DedicatedCoopAssignmentKind::Squad);
+	const UINT8 west = SECTOR(8, 1);
+	// As stock's skill leaves them: no squad, no group, and ten levels deeper.
+	auto& spy = Merc(0, west);
+	ChangeSoldiersAssignment(&spy, GATHERINTEL);
+	spy.longAction().rememberContextGrid(12345);
+	CHECK(spy.deployment().sectorZ() == 10 && !spy.deployment().groupId(), "in hiding");
+	CHECK(!DedicatedCoopSquadChangeDeferred(spy) && CanCharacterSquad(&spy, FIRST_SQUAD) == CHARACTER_CAN_JOIN_SQUAD,
+		"the squad box offers an empty squad");
+	SectorInfo[SECTOR(9, 1)].ubNumTroops = 5;
+	DedicatedCoopArrivalState state;
+	CHECK(BindDedicatedCoopArrivalState(state), "the arrivals are kept");
+	CHECK(ApplyDedicatedCoopAssignment(GetJa2TacticalEntityId(spy), Squad, FIRST_SQUAD + 1) == Code::Applied &&
+		spy.assignment().current() == FIRST_SQUAD, "out of hiding, into a squad");
+	const GROUP* const group = GetGroup(spy.deployment().groupId());
+	CHECK(group && group->ubSectorX == 9 && group->ubSectorY == 1 && !group->ubSectorZ && !group->fBetweenSectors &&
+		spy.deployment().sectorX() == 9 && spy.deployment().sectorY() == 1 && !spy.deployment().sectorZ(), "in the sector they hid in");
+	CHECK(spy.deployment().strategicInsertionCode() == INSERTION_CODE_GRIDNO && spy.deployment().strategicInsertionData() == 12345,
+		"where they vanished");
+	CHECK(!state.failure() && state.size() == 1 && state.front() && state.front()->kind == DedicatedCoopArrivalKind::Battle &&
+		state.front()->x == 9 && state.front()->y == 1, "and the enemies there are a battle for both players");
+	if (!state.front()) return 1;
+	NativePreBattlePreparation report;
+	CHECK(PrepareDedicatedCoopArrivalBattle(state.front()->id, report) == DedicatedCoopArrivalPrepareResult::Prepared &&
+		report.encounterCode == CONCEALINSERTION_CODE && report.involvedMercs == 1 && report.actions.enterSector && !report.actions.retreat,
+		"stock's words for it, and no way back");
+	if (IsHeadlessPreBattleActive()) ResetHeadlessPreBattle();
+	RemoveAllGroups(); GetJa2CampaignEventQueue().clear();
+	if (!failures) std::printf("coming out of hiding passed\n");
+	return failures ? 1 : 0;
+}
+
 // Stock's assignment menu beside a merc in a loaded sector (the battle menus' order).
 int InALoadedSector()
 {
@@ -322,9 +359,10 @@ int main(int argc, char** argv)
 	const bool patient = option("--patient"), withSquad = option("--with-squad"), dead = option("--dead"), landed = option("--landed");
 	const bool captive = option("--captive"), spy = option("--spy"), vehicle = option("--vehicle"), closed = option("--closed");
 	const bool unconscious = option("--unconscious");
+	const bool hiding = option("--hiding");
 	const bool escort = option("--escort"), escorted = option("--escorted"), robot = option("--robot"), inSector = option("--in-sector");
 	const bool refused = captive || spy || vehicle || closed;
-	if (argc > 2 || (argc == 2 && !escort && !inSector && !patient && !withSquad && !dead && !landed && !unconscious && !escorted && !robot && !refused)) return 2;
+	if (argc > 2 || (argc == 2 && !hiding && !escort && !inSector && !patient && !withSquad && !dead && !landed && !unconscious && !escorted && !robot && !refused)) return 2;
 	std::setvbuf(stdout, nullptr, _IONBF, 0);
 	CHECK(InstallGameSimulationRandom(20261215) == GameSimulationRandomInstallError::None, "native RNG installed");
 	auto& game = GetGameContext();
@@ -364,6 +402,7 @@ int main(int argc, char** argv)
 	InitSquads(); // the native, heap-owned movement groups
 	if (escort) return LeavingAnEscortBehind();
 	if (inSector) return InALoadedSector();
+	if (hiding) return OutOfHiding();
 	const UINT8 west = SECTOR(8, 1);
 	TacticalActor* const first = patient ? &OnAssignment(0, west, PATIENT) : captive ? &OnAssignment(0, west, ASSIGNMENT_POW) :
 		spy ? &OnAssignment(0, west, CONCEALED) : vehicle ? &OnSquad(0, west, FIRST_SQUAD) : dead ? &OnSquad(0, west, FIRST_SQUAD) :

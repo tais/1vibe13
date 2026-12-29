@@ -5159,9 +5159,10 @@ private:
 			controller_.cancelAttackTargeting();
 			const TacticalEntityId actor{static_cast<std::uint16_t>(values[0]), static_cast<std::uint32_t>(values[1])};
 			const TacticalEntityId target{static_cast<std::uint16_t>(values[2]), static_cast<std::uint32_t>(values[3])};
-			// The shipping F path: the Screen's item-class check picks melee targeting.
+			// The Screen's own choice (ActionCursorForSelected) picks melee targeting.
 			const TacticalActorSnapshot* const attacker = view.snapshot ? view.snapshot->find(actor) : nullptr;
-			const bool melee = attacker && FullEngineCoopClientHandItemIsMelee(attacker->loadout.primaryHand.item);
+			const bool melee = attacker &&
+				FullEngineCoopClientHandActionKind(attacker->loadout.primaryHand.item, attacker->weaponMode) == 2;
 			const auto intent = melee && controller_.selectActor(view, actor) &&
 				controller_.beginAttackTargeting(view, true) && controller_.selectAttackTarget(view, target)
 				? controller_.submitMeleeAttack(view) : FullEngineCoopClientIntentRequest{};

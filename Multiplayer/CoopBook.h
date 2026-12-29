@@ -46,7 +46,7 @@ enum class CoopBookChapter : std::uint8_t
 	Placement = 12, Scenes = 13, Saves = 14, Chat = 15, Shop = 16, Speech = 17,
 	MapInventory = 18, SectorExit = 19, Skills = 20, Players = 21, Options = 22,
 	CampaignRules = 23, MercSheets = 24, MercItems = 25,
-	MineFlags = 26,
+	MineFlags = 26, WorldUse = 27,
 	TurnBar = 29,
 	CampaignStart = 30,
 	BattleMenus = 35,
