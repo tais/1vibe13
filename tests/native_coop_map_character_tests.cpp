@@ -833,6 +833,58 @@ int Pictures(int width)
 	CHECK(!CoopClientMapPeopleShown() && !CoopClientMapCharacterShown() && Buttons() == buttons && bSelectedInfoChar == -1 &&
 		!gCharactersList[0].fValid && !Soldier(Healthy).roster().active() && !pVehicleList && !ubNumberOfVehicles &&
 		GetWorldTotalMin() == 1440 && MapCharacterHostArrival(Soldier(OnTheRoad)) == 0, "at the end all is as before");
+
+	// The map over a loaded sector, whose soldiers the battle's picture goes on changing.
+	std::puts("the same over a loaded sector");
+	{
+		Ja2SoldierRepository& before = GetJa2SoldierRepository();
+		const auto records = std::make_unique<std::array<TacticalActor, TOTAL_SOLDIERS>>();
+		const auto slots = std::make_unique<std::array<TacticalActor*, TOTAL_SOLDIERS>>();
+		Ja2SoldierRepository sector(records->data(), slots->data(), records->size());
+		sector.initializeSlots();
+		TacticalActor& fighter = *sector.resolve(Healthy);
+		fighter.initialize();
+		fighter.identity().id() = SoldierID{static_cast<UINT16>(Healthy)};
+		fighter.identity().incarnation() = healthy.incarnation;
+		fighter.roster().active() = fighter.roster().inSector() = TRUE;
+		fighter.roster().team() = OUR_TEAM;
+		fighter.vitals().health() = 33;
+		fighter.position().gridNo() = 1234;
+		BindJa2SoldierRepository(sector);
+		GetCoopClientMercRecords().dress();
+		const auto fights = [&] {
+			return &GetJa2SoldierRepository() == &sector && fighter.roster().active() && fighter.inventory()[HANDPOS].exists() &&
+				fighter.vitals().health() == 33 && fighter.position().gridNo() == 1234 && !pVehicleList && !ubNumberOfVehicles;
+		};
+		CHECK(fights(), "a soldier of the sector with a gun");
+		const auto over = [&](std::size_t person) {
+			for (std::size_t row = 0; row < list->count(); ++row)
+				if (list->actor(row).slot == person) list->choose(static_cast<std::int32_t>(row));
+			++guiGameCycleCounter;
+			const CoopClientMapStage stage;
+			CoopClientMapCharacterView panel;
+			panel.changed = ShowCoopClientMapPeople({team.get(), list.get(), Now, nullptr, true});
+			panel.contract = panel.step = true;
+			const TacticalActor* const shown = CoopClientMapPerson(team->members[person].actor);
+			CHECK(&GetJa2SoldierRepository() != &sector && shown && shown != &fighter && !fighter.inventory()[HANDPOS].exists(),
+				"on the stage the map's own people have the places and the things");
+			return RenderCoopClientMapCharacter(panel);
+		};
+		for (std::size_t person = 0; person < People; ++person)
+			for (unsigned again = 0; again < 2; ++again)
+			{
+				CHECK(over(person) && Same(stock[person], Look(places.Region), places.Region, person), who[person]);
+				CHECK(fights(), "and off it the sector has its soldier back");
+			}
+		CoopClientMapPeopleMakeRoom();
+		CHECK(CoopClientMapPeopleShown(), "the battle's next picture finds nobody in its places");
+		CloseCoopClientMapPeople();
+		CHECK(!CoopClientMapPeopleShown() && !CoopClientMapCharacterShown() && Buttons() == buttons && fights() &&
+			GetWorldTotalMin() == 1440, "and the map goes as it came");
+		GetCoopClientMercRecords().undress();
+		CHECK(!fighter.inventory()[HANDPOS].exists(), "the gun is the records' again");
+		BindJa2SoldierRepository(before);
+	}
 	GetCoopClientMercRecords().clear();
 	Levels();
 	CHECK(GetGameContext().commands().empty() && GetGameContext().commandJournal().size() == 0, "nothing of all this is an order");
@@ -952,13 +1004,57 @@ int Orders()
 	bad = assign(Kind::Rest, 0, {1});
 	bad.first.incarnation += 1;
 	CHECK(send(one, bad).outcome == CoopBookOutcome::Stale, "somebody who is gone");
-	CoopBookView sector = one;
-	sector.strategic = false;
-	CHECK(send(sector, assign(Kind::Rest, 0, {1})).outcome == CoopBookOutcome::NotNow, "not from a sector");
+	CoopBookView loading = one;
+	loading.strategic = false;
+	CHECK(send(loading, assign(Kind::Rest, 0, {1})).outcome == CoopBookOutcome::NotNow, "not while a sector loads");
 	CoopBookOrder broken;
 	broken.kind = CoopMapGroupOrderKind;
 	broken.bytes = {1, 2, 3};
 	CHECK(RunDedicatedCoopMapGroup(one, broken).outcome == CoopBookOutcome::Invalid, "nor broken bytes");
+
+	std::puts("over a loaded sector");
+	CHECK(send(one, assign(Kind::Squad, 0, {2})).outcome == CoopBookOutcome::Applied, "everybody back to a squad");
+	std::vector<MAP_ELEMENT> tiles(static_cast<std::size_t>(WORLD_MAX));
+	gpWorldLevelData = tiles.data();
+	CHECK(RemoveCharacterFromSquads(&Soldier(2)), "one leaves the squad");
+	Soldier(2).deployment().setSector(5, 5, 0);
+	CHECK(AddCharacterToAnySquad(&Soldier(2)) && now(2) < ON_DUTY && now(2) != now(0), "and is somewhere else");
+	SetJa2TacticalWorldSector(9, 1, 0);
+	NotifyJa2TacticalWorldLoaded(1);
+	CoopBookView over = one, others = two;
+	over.strategic = others.strategic = false;
+	over.tactical = others.tactical = true;
+	over.mercs = {id(0), id(1)};
+	const int squad = now(0);
+	answer = send(over, assign(Kind::Patient, 0, {2}));
+	CHECK(answer.outcome == CoopBookOutcome::NotNow && !answer.text.empty() && now(0) == squad && now(2) < ON_DUTY,
+		"whoever stands in a battle does not lie down, and the player hears why");
+	answer = send(over, assign(Kind::Patient, 2, {0}));
+	CHECK(answer.outcome == CoopBookOutcome::Applied && some(answer) && now(2) == PATIENT && now(0) == squad,
+		"but whoever is somewhere else does, and the fighter keeps on");
+	over.securedSector = others.securedSector = 4;
+	Soldier(0).roster().inSector() = TRUE;
+	answer = send(others, assign(Kind::Patient, 0, {}));
+	CHECK(answer.outcome == CoopBookOutcome::Refused && !answer.text.empty() && now(0) == squad, "in a won sector only their own player says so");
+	Soldier(0).roster().inSector() = FALSE;
+	answer = send(over, assign(Kind::Patient, 0, {1}));
+	CHECK(answer.outcome == CoopBookOutcome::Applied && some(answer) && now(0) == PATIENT && now(1) == squad, "who does there what they can");
+	answer = send(over, contract);
+	CHECK(answer.outcome == CoopBookOutcome::Refused && answer.detail == 5, "and a contract is looked at anywhere");
+	{
+		CoopBookPublisher book;
+		CoopBookStore client;
+		WriteDedicatedCoopMercSheets(over, book);
+		for (unsigned frame = 0; frame < 40; ++frame)
+			book.flush({}, 7, [&](const std::uint8_t* bytes, std::size_t size) { return client.receive(bytes, size, 7); });
+		for (std::size_t slot = 0; slot < 4; ++slot)
+		{
+			const CoopBookPage* const written = client.page(CoopBookChapter::MercSheets, static_cast<std::uint8_t>(slot));
+			CoopMercSheet sheet;
+			CHECK(written && ReadCoopMercSheet(written->bytes, sheet) && sheet.merc == id(slot) && sheet.full,
+				"the map over it shows everybody, wherever they are and whoever leads them");
+		}
+	}
 
 	std::puts("the page");
 	Soldier(3).employment().lifeInsurance() = 1;
@@ -975,6 +1071,11 @@ int Orders()
 	CHECK(page(one) && rows[0].mine && rows[1].mine && rows[2].mine && !rows[3].mine && rows[3].insured &&
 		rows[0].salary[0] == 1000 && rows[0].salary[1] == 6000 && rows[0].salary[2] == 11000, "each player reads whose mercs they are");
 	CHECK(page(two) && !rows[0].mine && rows[3].mine, "the other player the other way round");
+	CHECK(page(over) && rows[0].mine && !rows[3].mine, "also over a loaded sector");
+	CHECK(!page(loading), "but not while one loads");
+	NotifyJa2TacticalWorldUnloaded();
+	SetJa2TacticalWorldSector(0, 0, -1);
+	gpWorldLevelData = nullptr;
 	return failures ? 1 : 0;
 }
 

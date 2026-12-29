@@ -2,6 +2,7 @@
 
 #include "Campaign Types.h"
 #include "Disease.h"
+#include "Game Clock.h"
 #include "GameSettings.h"
 #include "Map Screen Interface Map.h"
 #include "Quests.h"
@@ -83,9 +84,19 @@ CoopMapColours CaptureDedicatedCoopMapColours()
 
 void WriteDedicatedCoopMapColours(const CoopBookView& view, CoopBookPublisher& book)
 {
-	// Nobody looks at the map in a sector, and there the script need not run.
-	if (!view.strategic) return;
-	CoopBookWriter page;
-	WriteCoopMapColours(page, CaptureDedicatedCoopMapColours());
-	(void)book.write(CoopBookChapter::Country, CoopMapColoursPage, page.bytes());
+	if (!view.map()) return;
+	// Stock works them out when a player opens one of these maps. Over a loaded sector few do,
+	// so there the script runs once for everybody, and again when the campaign's minute has changed.
+	static std::vector<std::uint8_t> last;
+	static std::uint64_t world = 0;
+	static UINT32 minute = 0;
+	if (view.strategic || last.empty() || world != view.worldGeneration || minute != GetWorldTotalMin())
+	{
+		CoopBookWriter page;
+		WriteCoopMapColours(page, CaptureDedicatedCoopMapColours());
+		last = page.bytes();
+		world = view.worldGeneration;
+		minute = GetWorldTotalMin();
+	}
+	(void)book.write(CoopBookChapter::Country, CoopMapColoursPage, last);
 }

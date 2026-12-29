@@ -254,7 +254,7 @@ public:
 			return false;
 		}
 		// The strategic map's people go before the sector's come.
-		CloseCoopClientMapPeople();
+		CoopClientMapPeopleMakeRoom();
 		// What the mercs carry and their loaded faces go from the old soldiers to the new.
 		GetCoopClientMercRecords().undress();
 		// Somebody who just went out of sight stays while they fade, as in stock.

@@ -11,7 +11,8 @@
 //   - the regions under the faces, the hands and the slots do nothing at all
 //     (TacticalPanelHosted); the client finds those itself from where they are.
 //   - what only the server can know, such as whether the merc can climb here, is asked of
-//     the host (TacticalPanelHostSays).
+//     the host (TacticalPanelHostSays), and so is the seat of whoever rides
+//     (TacticalPanelHostSeat): the list of the vehicles is the server's.
 // Nothing is ever bound in the game itself or on the server: there every line below is a
 // test that fails, and stock goes on as it always did.
 //
@@ -57,6 +58,8 @@ struct TacticalPanelHost
 	// pSoldier is whose panel it is, or null for a button of the whole team.
 	void (*press)( TacticalPanelAction action, TacticalActor* pSoldier ) = nullptr;
 	BOOLEAN (*says)( TacticalPanelFact fact, const TacticalActor& soldier ) = nullptr;
+	// The name of the seat the soldier sits in, or null.
+	const CHAR16* (*seat)( const TacticalActor& soldier ) = nullptr;
 };
 
 inline const TacticalPanelHost* gpTacticalPanelHost = nullptr;
@@ -77,6 +80,11 @@ inline BOOLEAN TacticalPanelHostTakes( TacticalPanelAction action, TacticalActor
 inline BOOLEAN TacticalPanelHostSays( TacticalPanelFact fact, const TacticalActor& soldier )
 {
 	return gpTacticalPanelHost && gpTacticalPanelHost->says && gpTacticalPanelHost->says( fact, soldier );
+}
+
+inline const CHAR16* TacticalPanelHostSeat( const TacticalActor& soldier )
+{
+	return gpTacticalPanelHost && gpTacticalPanelHost->seat ? gpTacticalPanelHost->seat( soldier ) : nullptr;
 }
 
 #endif

@@ -16,6 +16,7 @@
 #include "TacticalActorStateFlags.h"
 #include "TacticalEntityHost.h"
 #include "TacticalWorldAdapter.h"
+#include "Vehicles.h"
 #include "Weapons.h"
 #include "World Items.h"
 
@@ -136,11 +137,10 @@ void ForTeam(const CoopSession::CoopBookView& view, Use&& use, Gone&& gone)
 			continue;
 		}
 		const TacticalEntityId id = GetJa2TacticalEntityId(*merc);
-		// In a sector its own people matter; the others' pages stay as the map left them.
+		// Who stands in the loaded sector is the one's who leads them there. The others are
+		// written too: the map shows everybody, and it opens over a sector as well.
 		const bool here = view.tactical && merc->roster().inSector();
-		if (view.tactical && !here) continue;
-		const auto* const owner = view.ownerOf(id);
-		use(*merc, static_cast<std::uint8_t>(place), view.tactical ? view.controls(id) : !owner || *owner == view.player, here);
+		use(*merc, static_cast<std::uint8_t>(place), here ? view.controls(id) : !view.ownedByOther(id), here);
 	}
 }
 }
@@ -228,7 +228,13 @@ CoopMercSheet CaptureCoopMercSheet(TacticalActor& merc, bool full, bool here)
 	sheet.morale = merc.morale().morale();
 	sheet.assignment = merc.assignment().current();
 	sheet.previousAssignment = merc.assignment().previous();
-	sheet.vehicle = merc.deployment().vehicleId();
+	const UINT32 status = merc.status().flags();
+	sheet.vehicle = (status & SOLDIER_VEHICLE) ? merc.vehicleState().tacticalVehicleId() : merc.deployment().vehicleId();
+	if ((status & (SOLDIER_DRIVER | SOLDIER_PASSENGER)) && sheet.vehicle >= 0 && sheet.vehicle < ubNumberOfVehicles)
+	{
+		sheet.seat = GetSeatIndexFromSoldier(&merc);
+		sheet.vehicleType = pVehicleList[sheet.vehicle].ubVehicleType;
+	}
 	sheet.asleep = merc.assignment().isAsleep();
 	sheet.aidProviders = merc.service().providerCount();
 	if (merc.service().hasPartner()) sheet.aidPartner = merc.service().partner().i;
@@ -353,22 +359,23 @@ void WriteDedicatedCoopCampaignRules(const CoopSession::CoopBookView&, CoopSessi
 
 void WriteDedicatedCoopMercSheets(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book)
 {
-	if (!view.tactical && !view.strategic) return;
-	ForTeam(view, [&](TacticalActor& merc, std::uint8_t place, bool full, bool here) {
+	if (!view.map()) return;
+	ForTeam(view, [&](TacticalActor& merc, std::uint8_t place, bool, bool here) {
 		// The map's character panel shows everybody of the team, as in stock.
-		(void)book.write(CoopBookChapter::MercSheets, place, WriteCoopMercSheet(CaptureCoopMercSheet(merc, full || view.strategic, here)));
+		(void)book.write(CoopBookChapter::MercSheets, place, WriteCoopMercSheet(CaptureCoopMercSheet(merc, true, here)));
 	}, [&](std::uint8_t place) { (void)book.write(CoopBookChapter::MercSheets, place, {}); });
 }
 
 void WriteDedicatedCoopMercItems(const CoopSession::CoopBookView& view, CoopSession::CoopBookPublisher& book)
 {
-	if (!view.tactical && !view.strategic) return;
+	if (!view.map()) return;
 	const auto page = [](std::uint8_t place, unsigned part) {
 		return static_cast<std::uint8_t>(place * CoopSession::CoopItemPagesPerMerc + part);
 	};
 	ForTeam(view, [&](TacticalActor& merc, std::uint8_t place, bool full, bool) {
-		// And so does its inventory there; only the owner may take anything out of it.
-		const auto pages = WriteCoopMercItems(CaptureCoopMercItems(merc, full || view.strategic), BIGPOCK1POS);
+		// And so does its inventory there, over a sector that is won as well; only the owner may
+		// take anything out of it.
+		const auto pages = WriteCoopMercItems(CaptureCoopMercItems(merc, full || view.strategic || view.securedSector), BIGPOCK1POS);
 		for (unsigned part = 0; part < pages.size(); ++part) (void)book.write(CoopBookChapter::MercItems, page(place, part), pages[part]);
 	}, [&](std::uint8_t place) {
 		for (unsigned part = 0; part < CoopSession::CoopItemPagesPerMerc; ++part)

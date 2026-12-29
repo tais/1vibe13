@@ -20,10 +20,9 @@
 //   two pages hold what is worn and in the hands, the other two the pockets, so a shot
 //   sends one small page again and not the whole pack.
 //
-// A player's own mercs are complete (`full`). Of a team mate's merc come the parts the
-// team panel shows: the face and its signs, the bars, the assignment, and what is on the
-// head and in the hands. On the map every sheet is complete, for stock's character panel
-// there shows the whole team; the items stay the owner's.
+// Every sheet is complete (`full`), for stock's map, which opens over a loaded sector too,
+// shows the whole team in its character panel. The items are complete for a player's own
+// mercs; of a team mate's merc come what is on the head and in the hands.
 //
 // The number of a page is the merc's place in the team; the merc's identity is on it.
 // On the client nobody reads these pages directly: Ja2/CoopClientMercRecords.h keeps them
@@ -71,7 +70,11 @@ struct CoopMercSheet
 	std::uint32_t status = 0;                 // stock's SOLDIER_... flags the face and the panel read
 	std::int8_t life = 0, lifeMax = 0, breath = 0, breathMax = 0, bleeding = 0, morale = 0;
 	std::int8_t assignment = 0, previousAssignment = 0;
+	// Stock's number of the vehicle: the one the merc sits in, or a vehicle's own. For a
+	// rider the seat, and the kind of vehicle, which has the names of its seats.
 	std::int32_t vehicle = -1;
+	std::int8_t seat = -1;
+	std::uint8_t vehicleType = 0;
 	bool asleep = false;
 	std::uint8_t aidProviders = 0;            // being bandaged
 	std::uint16_t aidPartner = CoopMercNobody;    // the soldier this merc bandages
@@ -168,6 +171,8 @@ inline std::vector<std::uint8_t> WriteCoopMercSheet(const CoopMercSheet& sheet)
 	for (const std::int8_t value : {sheet.life, sheet.lifeMax, sheet.breath, sheet.breathMax, sheet.bleeding, sheet.morale,
 			sheet.assignment, sheet.previousAssignment}) page.i8(value);
 	page.i32(sheet.vehicle);
+	page.i8(sheet.seat);
+	page.u8(sheet.vehicleType);
 	page.flag(sheet.asleep);
 	page.u8(sheet.aidProviders);
 	page.u16(sheet.aidPartner);
@@ -245,6 +250,8 @@ inline bool ReadCoopMercSheet(const std::vector<std::uint8_t>& bytes, CoopMercSh
 	for (std::int8_t* const value : {&sheet.life, &sheet.lifeMax, &sheet.breath, &sheet.breathMax, &sheet.bleeding, &sheet.morale,
 			&sheet.assignment, &sheet.previousAssignment}) *value = page.i8();
 	sheet.vehicle = page.i32();
+	sheet.seat = page.i8();
+	sheet.vehicleType = page.u8();
 	sheet.asleep = page.flag();
 	sheet.aidProviders = page.u8();
 	sheet.aidPartner = page.u16();
@@ -322,6 +329,28 @@ struct CoopMercItems
 	bool full = false;
 	std::vector<CoopItemPocket> slots;
 };
+
+// The slots with something the merc did not have a moment ago, which stock lets glow
+// (SetNewItem). What only went from one pocket to another is not new.
+inline std::vector<std::uint8_t> NewCoopMercSlots(const CoopMercItems& before, const CoopMercItems& now)
+{
+	std::vector<std::uint8_t> slots;
+	if (!before.full || !now.full || before.merc != now.merc) return slots;
+	const auto carried = [](const CoopMercItems& items, std::uint16_t item) {
+		std::size_t count = 0;
+		for (const CoopItemPocket& slot : items.slots) if (slot.item.item == item) count += slot.item.count();
+		return count;
+	};
+	for (const CoopItemPocket& slot : now.slots)
+	{
+		if (carried(now, slot.item.item) <= carried(before, slot.item.item)) continue;
+		std::size_t had = 0;
+		for (const CoopItemPocket& old : before.slots)
+			if (old.place == slot.place && old.item.item == slot.item.item) had = old.item.count();
+		if (slot.item.count() > had) slots.push_back(slot.place);
+	}
+	return slots;
+}
 
 // A merc's items as their pages: the slots below `split` on the first two, the rest on the
 // last two. What does not fit is told without its contents (CoopItem::cut), never dropped.

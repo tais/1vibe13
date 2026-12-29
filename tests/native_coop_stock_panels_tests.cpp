@@ -10,9 +10,11 @@
 
 #include "Animation Control.h"
 #include "Animation Data.h"
+#include "Assignments.h"
 #include "Button System.h"
 #include "Cursor Control.h"
 #include "Cursors.h"
+#include "faces.h"
 #include "FileMan.h"
 #include "Font.h"
 #include "Font Control.h"
@@ -52,6 +54,7 @@
 #include "TacticalWorldAdapter.h"
 #include "Timer Control.h"
 #include "timer.h"
+#include "Vehicles.h"
 #include "video.h"
 #include "vobject.h"
 #include "vobject_blitters.h"
@@ -100,6 +103,7 @@ extern CHAR16 ItemNames[MAXITEMS][80];
 extern MOUSE_REGION gSMInvRegion[];
 extern MOUSE_REGION gTEAM_FaceRegions[];
 extern MOUSE_REGION gTEAM_FirstHandInv[];
+extern MOUSE_REGION gTEAM_SecondHandInv[];
 extern MOUSE_REGION gTEAM_EnemyIndicator[];
 extern MOUSE_REGION gSMInvCamoRegion, gSM_SELMERCMoneyRegion;
 extern INT32 PROG_BAR_START_Y;
@@ -118,7 +122,8 @@ int failures = 0;
 // The colours of the pictures that are looked for.
 constexpr UINT32 FaceColour = FROMRGB(200, 40, 40), GunColour = FROMRGB(40, 200, 40), KitColour = FROMRGB(40, 40, 200),
 	ClosedColour = FROMRGB(200, 200, 40), BarColour = FROMRGB(40, 200, 200), OthersColour = FROMRGB(200, 40, 200),
-	PanelColour = FROMRGB(90, 90, 90), SkullColour = FROMRGB(240, 240, 240), OtherColour = FROMRGB(120, 70, 20);
+	PanelColour = FROMRGB(90, 90, 90), SkullColour = FROMRGB(240, 240, 240),
+	WheelColour = FROMRGB(250, 140, 20), OtherColour = FROMRGB(120, 70, 20);
 
 void Put16(std::vector<UINT8>& bytes, unsigned value)
 {
@@ -219,7 +224,7 @@ void DrawFiles(const std::filesystem::path& root)
 		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 64, 16, 16, colour);
 	};
 	// What stock loads when it starts (InitializeTacticalInterface).
-	for (const char* const name : {"newicons3", "door_op2", "hatch", "Silhouettes", "button_frame", "aimcubes", "aimbars", "inventor",
+	for (const char* const name : {"newicons3", "door_op2", "hatch", "Silhouettes", "button_frame", "aimcubes", "aimbars",
 		"burst1", "fish", "RoleIcons", "squadpanel", "portraiticons", "AssignmentIcons", "radio", "radio2", "communicationpopup",
 		"communicationpopup_2", "itemgrid"})
 		small(name);
@@ -229,6 +234,7 @@ void DrawFiles(const std::filesystem::path& root)
 		Picture(root / "INTERFACE" / (std::string(name) + ".sti"), 4, 20, 12, KitColour);
 	small("p_close", ClosedColour);
 	small("p_dead", SkullColour);
+	small("inventor", WheelColour);
 	// And with each of the panels.
 	for (const char* const name : {"inventory_gold_front", "inv_frn", "secondary_gun_hidden", "Bars", "inventory_buttons",
 		"invadd-ons", "inventory_buttons_2", "backpack_buttons", "gold_front", "bottom_bar_buttons", "inventory_figure_large_male",
@@ -638,6 +644,75 @@ void SquadList(INT32 grid)
 	CHECK(Campaign() == before, "nothing of the campaign has changed");
 }
 
+// The second merc drives, the teammate's sits beside, and what they sit in is the fourth.
+void Riders(INT32 grid)
+{
+	std::puts("two of them ride");
+	const TacticalWorldSnapshot battle = Battle(grid, OUR_TEAM);
+	View.snapshot = &battle;
+	View.merc = {};
+	View.selected = Id(1);
+	++View.revision;
+	const std::vector<std::uint8_t> before = Campaign();
+	const auto sheetOf = [](std::size_t merc) { return *GetCoopClientMercRecords().sheet(Id(merc)); };
+	const auto put = [](std::size_t merc, const CoopMercSheet& sheet) {
+		Put(CoopBookChapter::MercSheets, static_cast<unsigned>(merc), WriteCoopMercSheet(sheet));
+		CHECK(GetCoopClientMercRecords().take(&PageOf), "news of the merc");
+	};
+	const std::array<CoopMercSheet, 3> afoot{{sheetOf(1), sheetOf(2), sheetOf(3)}};
+	const BOOLEAN traits = gGameOptions.fNewTraitSystem;
+	gGameOptions.fNewTraitSystem = TRUE;
+	constexpr int Kind = 5, Number = 2;
+	for (std::size_t at = 0; at < 6; ++at) gNewVehicle[Kind].VehicleSeats[0].zSeatName[at] = L"Wheel"[at];
+	CoopMercSheet driver = afoot[0], beside = afoot[1], truck = afoot[2];
+	driver.status |= SOLDIER_DRIVER;
+	beside.status |= SOLDIER_PASSENGER;
+	truck.status |= SOLDIER_VEHICLE;
+	driver.assignment = beside.assignment = VEHICLE;
+	driver.vehicle = beside.vehicle = truck.vehicle = Number;
+	driver.vehicleType = beside.vehicleType = Kind;
+	driver.seat = 0;
+	beside.seat = 1;
+
+	put(1, driver);
+	put(2, beside);
+	CHECK(Frame() && CoopClientStockPanelsFace(0) == Id(1) && !CoopClientStockPanelsFace(1).valid() &&
+		Shows(gTEAM_FirstHandInv[0], GunColour), "before the vehicle is here a driver is somebody in no squad");
+	put(3, truck);
+	CHECK(Frame() && CoopClientStockPanelsFace(0) == Id(3) && CoopClientStockPanelsFace(1) == Id(1) && CoopClientStockPanelsFace(2) == Id(2),
+		"the squad of the vehicle: itself, and the ones inside by their seats");
+	const auto pictured = [](const MOUSE_REGION& region) { return Shows(region.RegionTopLeftX + 2, region.RegionTopLeftY + 2, WheelColour); };
+	CHECK(pictured(gTEAM_FirstHandInv[1]) && pictured(gTEAM_SecondHandInv[1]), "stock's wheel for the driver, and the way out");
+	CHECK(Shows(gTEAM_FirstHandInv[2], GunColour) && pictured(gTEAM_SecondHandInv[2]), "a passenger keeps the gun");
+	const auto tip = [](const MOUSE_REGION& region) { return std::wstring(region.FastHelpText ? region.FastHelpText : L""); };
+	CHECK(!tip(gTEAM_FirstHandInv[1]).empty() && tip(gTEAM_FirstHandInv[1]).find(L"Revolver") == std::wstring::npos &&
+		tip(gTEAM_FirstHandInv[2]).find(L"Revolver") != std::wstring::npos, "the wheel's tooltip is the vehicle's");
+	CHECK(!tip(gTEAM_SecondHandInv[1]).empty() && tip(gTEAM_SecondHandInv[1]) == tip(gTEAM_SecondHandInv[2]), "both can get out");
+	CHECK(tip(gTEAM_FaceRegions[1]).find(L"Wheel") != std::wstring::npos && tip(gTEAM_FaceRegions[2]).find(L"Wheel") == std::wstring::npos,
+		"and the face says which seat it is");
+	const auto& soldiers = GetJa2SoldierRepository();
+	CHECK(!soldiers.resolve(1)->status().hasAny(SOLDIER_DRIVER) && soldiers.resolve(1)->deployment().vehicleId() == -1 &&
+		soldiers.resolve(3)->vehicleState().tacticalVehicleId() == 0, "the marks were only lent");
+
+	put(1, afoot[0]);
+	put(2, afoot[1]);
+	put(3, afoot[2]);
+	CHECK(Frame() && CoopClientStockPanelsFace(0) == Id(0) && CoopClientStockPanelsFace(1) == Id(1) && Shows(gTEAM_FirstHandInv[1], GunColour),
+		"on foot again");
+	gGameOptions.fNewTraitSystem = traits;
+
+	// The mouse is on one of them in the world.
+	const auto framed = [&](std::size_t merc) {
+		return (gFacesData[soldiers.resolve(merc)->renderBindings().faceIndex()].uiFlags & FACE_SHOW_WHITE_HILIGHT) != 0;
+	};
+	View.underMouse = Id(1);
+	CHECK(Frame() && framed(1) && !framed(0) && !gfUIHandleSelectionAboveGuy, "a white frame round the face of who is under the mouse");
+	View.underMouse = {};
+	CHECK(Frame() && !framed(1), "and only as long");
+	View.selected = Id(0);
+	CHECK(Campaign() == before, "nothing of the campaign has changed");
+}
+
 void MercPanel(INT32 grid)
 {
 	std::puts("the merc panel");
@@ -832,6 +907,7 @@ int Run(int argc, char** argv)
 	gusSelectedSoldier = SoldierID{0};
 	TeamPanel(grid);
 	SquadList(grid);
+	Riders(grid);
 	MercPanel(grid);
 	Death(grid);
 

@@ -55,12 +55,28 @@ constexpr std::size_t VehiclePlaces = 256;
 constexpr UINT8 VehiclesTold = 255;
 constexpr std::size_t FirstRepaired = 100;
 
+// The map's own soldiers over a loaded sector.
+struct OwnSoldiers
+{
+	OwnSoldiers() : repository(records.data(), slots.data(), records.size()) { repository.initializeSlots(); }
+	std::array<TacticalActor, TOTAL_SOLDIERS> records;
+	std::array<TacticalActor*, TOTAL_SOLDIERS> slots{};
+	Ja2SoldierRepository repository;
+};
+
 struct People
 {
 	bool shown = false;
 	bool laidOut = false;
-	// Whose places the soldiers took: a sector's world brings its own.
+	// Where the soldiers are: in the places they found (a sector's world brings its own),
+	// or in `own`.
 	Ja2SoldierRepository* repository = nullptr;
+	std::unique_ptr<OwnSoldiers> own;
+	// How many stages stand, whether the own soldiers are on it, and whose places it took.
+	unsigned stages = 0;
+	bool onStage = false;
+	Ja2SoldierRepository* sector = nullptr;
+	std::unique_ptr<CoopCampaignTeam> team;
 	std::vector<TacticalEntityId> placed;
 	std::vector<TacticalEntityId> rows;
 	std::vector<bool> chosen;
@@ -260,26 +276,12 @@ void TakeAway(People& people) noexcept
 	people.placed.clear();
 }
 
-void PutTeam(People& people, const CoopCampaignTeam& team)
+// What the mercs carry and their sheets, and over those what the list and the page say.
+void Dress(People& people)
 {
-	TakeAway(people);
-	Ja2SoldierRepository& repository = *people.repository;
-	for (VEHICLETYPE& vehicle : *people.vehicles)
-	{
-		vehicle = VEHICLETYPE{};
-		vehicle.fValid = TRUE;
-	}
-	people.repaired.clear();
-	people.placed.reserve(team.memberCount);
-	for (std::size_t index = 0; index < team.memberCount && index < team.members.size(); ++index)
-	{
-		const CoopCampaignTeamMember& member = team.members[index];
-		TacticalActor* const soldier = member.actor.slot < repository.capacity() ? repository.resolve(member.actor.slot) : nullptr;
-		if (!soldier) continue;
-		PutMember(member, *soldier);
-		people.placed.push_back(member.actor);
-	}
 	GetCoopClientMercRecords().dress();
+	if (!people.team) return;
+	const CoopCampaignTeam& team = *people.team;
 	for (std::size_t index = 0; index < team.memberCount && index < team.members.size(); ++index)
 		if (TacticalActor* const soldier = SoldierOf(team.members[index].actor))
 		{
@@ -296,6 +298,66 @@ void PutTeam(People& people, const CoopCampaignTeam& team)
 			}
 			PutRest(people, member, *soldier);
 		}
+}
+
+void TakeVehicles(People& people) noexcept
+{
+	people.vehicleList = std::exchange(pVehicleList, people.vehicles->data());
+	people.vehicleCount = std::exchange(ubNumberOfVehicles, VehiclesTold);
+}
+
+void PutVehiclesBack(People& people) noexcept
+{
+	pVehicleList = people.vehicleList;
+	ubNumberOfVehicles = people.vehicleCount;
+}
+
+// The sector's soldiers give stock's places to the map's own, and what the mercs carry, for
+// there is one of each thing; and get both back.
+void Enter(People& people) noexcept
+{
+	if (!people.shown || !people.own || people.onStage) return;
+	GetCoopClientMercRecords().undress();
+	people.sector = &GetJa2SoldierRepository();
+	BindJa2SoldierRepository(people.own->repository);
+	TakeVehicles(people);
+	people.onStage = true;
+	try { Dress(people); }
+	catch (...) {}
+}
+
+void Leave(People& people) noexcept
+{
+	if (!people.onStage) return;
+	people.onStage = false;
+	GetCoopClientMercRecords().undress();
+	PutVehiclesBack(people);
+	BindJa2SoldierRepository(*people.sector);
+	people.sector = nullptr;
+	GetCoopClientMercRecords().dress();
+}
+
+void PutTeam(People& people)
+{
+	TakeAway(people);
+	const CoopCampaignTeam& team = *people.team;
+	Ja2SoldierRepository& repository = *people.repository;
+	for (VEHICLETYPE& vehicle : *people.vehicles)
+	{
+		vehicle = VEHICLETYPE{};
+		vehicle.fValid = TRUE;
+	}
+	people.repaired.clear();
+	people.placed.reserve(team.memberCount);
+	for (std::size_t index = 0; index < team.memberCount && index < team.members.size(); ++index)
+	{
+		const CoopCampaignTeamMember& member = team.members[index];
+		TacticalActor* const soldier = member.actor.slot < repository.capacity() ? repository.resolve(member.actor.slot) : nullptr;
+		if (!soldier) continue;
+		PutMember(member, *soldier);
+		people.placed.push_back(member.actor);
+	}
+	Dress(people);
 }
 
 bool StillThere(const People& people) noexcept
@@ -340,15 +402,17 @@ bool PutList(People& people, const FullEngineCoopClientMapTeam& list)
 	return true;
 }
 
-void Open(People& people)
+void Open(People& people, bool overSector)
 {
 	if (people.shown) return;
 	people.vehicles = std::make_unique<std::array<VEHICLETYPE, VehiclePlaces>>();
+	if (!people.team) people.team = std::make_unique<CoopCampaignTeam>();
+	people.team->memberCount = 0;
+	people.own = overSector ? std::make_unique<OwnSoldiers>() : nullptr;
 	people.shown = true;
-	people.repository = &GetJa2SoldierRepository();
+	people.repository = people.own ? &people.own->repository : &GetJa2SoldierRepository();
 	people.clock = CaptureJa2CampaignClock();
-	people.vehicleList = std::exchange(pVehicleList, people.vehicles->data());
-	people.vehicleCount = std::exchange(ubNumberOfVehicles, VehiclesTold);
+	if (!people.own) TakeVehicles(people);
 	people.selected = bSelectedInfoChar;
 	people.minute = 0;
 	people.teamRevision = 0;
@@ -358,6 +422,7 @@ void Open(People& people)
 void Close(People& people) noexcept
 {
 	if (!people.shown) return;
+	Enter(people);
 	// The panel shows these soldiers and one of their faces, the inventory their pockets.
 	CloseCoopClientMapInventory();
 	CloseCoopClientMapCharacter();
@@ -370,22 +435,25 @@ void Close(People& people) noexcept
 		fSelectedListOfMercsForMapScreen[at] = FALSE;
 	}
 	bSelectedInfoChar = people.selected;
-	pVehicleList = people.vehicleList;
-	ubNumberOfVehicles = people.vehicleCount;
+	if (people.own) Leave(people);
+	else PutVehiclesBack(people);
 	people.vehicles.reset();
 	people.rows.clear();
 	people.chosen.clear();
 	people.row = -1;
 	people.repository = nullptr;
+	people.own.reset();
 	BindMapCharacterArrivalHost(nullptr);
 	RestoreJa2CampaignClockSession(people.clock);
 }
 
 bool Show(People& people, const CoopClientMapPeopleView& view)
 {
-	if (people.shown && people.repository != &GetJa2SoldierRepository()) Close(people);
+	const bool elsewhere = people.own ? !view.overSector : view.overSector || people.repository != &GetJa2SoldierRepository();
+	if (people.shown && elsewhere) Close(people);
 	const bool opened = !people.shown;
-	Open(people);
+	Open(people, view.overSector);
+	Enter(people);
 	bool changed = TakeRules(people) || opened;
 	if (changed || !people.laidOut) LayOut();
 	people.laidOut = true;
@@ -408,11 +476,12 @@ bool Show(People& people, const CoopClientMapPeopleView& view)
 		people.sheets = sheets;
 		people.teamRevision = view.team->revision;
 		people.teamSession = view.team->sessionEpoch;
-		PutTeam(people, *view.team);
+		*people.team = *view.team;
+		PutTeam(people);
 		changed = true;
 	}
 	// A picture of a battle that is over took the things with it.
-	else GetCoopClientMercRecords().dress();
+	else Dress(people);
 	return PutList(people, *view.list) || changed;
 }
 }
@@ -420,6 +489,7 @@ bool Show(People& people, const CoopClientMapPeopleView& view)
 bool ShowCoopClientMapPeople(const CoopClientMapPeopleView& view) noexcept
 {
 	People& people = Map();
+	const CoopClientMapStage stage;
 	try
 	{
 		if (view.team && view.team->available && view.list) return Show(people, view);
@@ -430,6 +500,18 @@ bool ShowCoopClientMapPeople(const CoopClientMapPeopleView& view) noexcept
 }
 
 void CloseCoopClientMapPeople() noexcept { Close(Map()); }
+void CoopClientMapPeopleMakeRoom() noexcept { if (!Map().own) Close(Map()); }
+
+CoopClientMapStage::CoopClientMapStage() noexcept
+{
+	++Map().stages;
+	Enter(Map());
+}
+CoopClientMapStage::~CoopClientMapStage()
+{
+	if (--Map().stages == 0) Leave(Map());
+}
+
 bool CoopClientMapPeopleShown() noexcept { return Map().shown; }
 
 TacticalActor* CoopClientMapPerson(TacticalEntityId merc) noexcept { return Map().shown ? SoldierOf(merc) : nullptr; }

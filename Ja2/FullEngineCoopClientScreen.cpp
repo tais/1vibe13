@@ -4248,6 +4248,9 @@ bool OpenMapView() noexcept
 	ReturnToMapInput.reset();
 	HandOverInput.reset();
 	TacticalNotice = nullptr;
+	// Stock takes its team or merc panel down before another screen comes; the sector puts it
+	// up again. Its faces would go on blinking over the map.
+	CloseCoopClientStockPanels();
 	return true;
 }
 
@@ -4792,13 +4795,14 @@ bool HandleItemBoxKey(const InputAtom& event, const FullEngineCoopClientControll
 	return true;
 }
 
-// A button of stock's panel does what the key for it does.
-void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentation,
+// A button of stock's panel does what the key for it does. True when the map took the
+// place of the sector: what was pressed after that is not for the sector any more.
+bool HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentation,
 	FullEngineCoopClientControllerView& view, const CoopClientPanelPress& press) noexcept
 {
 	using Order = CoopClientPanelOrder;
 	ServeItemBox(view);
-	if (press.action == TacticalPanelAction::None) return;
+	if (press.action == TacticalPanelAction::None) return false;
 	const TacticalEntityId merc = Controller.selectedActor();
 	const auto answer = DispatchCoopClientPanelPress(Controller, view, press);
 	const bool talk = TalkCursorUp(), look = LookCursorUp(), hand = HandCursorUp();
@@ -4809,21 +4813,7 @@ void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentat
 		case Order::None: break;
 		case Order::Request: (void)Submit(answer.request, view); break;
 		case Order::EndTurn: EndTurnOrInterrupt(view); break;
-		case Order::Map:
-		{
-			CoopSession::CoopCampaignStatus status;
-			bool leader = false;
-			if (GetFullEngineCoopClientRuntime().campaignStatus(status, leader) && !status.securedSector)
-			{
-				ScreenFeedback(L"You can go to the map once the sector is secured.", nullptr);
-				break;
-			}
-			Controller.cancelActionCursor();
-			HandOverInput.reset();
-			HandleReturnToMapKey('m', KEY_DOWN);
-			HandleReturnToMapKey('m', KEY_UP);
-			break;
-		}
+		case Order::Map: return OpenMapView();
 		case Order::Options:
 			(void)OpenCoopClientPage(CoopClientPage::Options, true);
 			break;
@@ -4850,6 +4840,7 @@ void HandleStockPanelPress(const FullEngineCoopClientPresentationView& presentat
 			ScreenFeedback(L"That can't be done in co-op yet.", nullptr);
 			break;
 	}
+	return false;
 }
 
 CoopClientMercPickView MercPickView(const FullEngineCoopClientPresentationView& presentation) noexcept
@@ -5175,7 +5166,7 @@ void HandleInput(const FullEngineCoopClientPresentationView& presentation,
 		if (panelButton && !covered)
 		{
 			RetirementConfirmation.cancel();
-			HandleStockPanelPress(presentation, view, press);
+			if (HandleStockPanelPress(presentation, view, press)) return;
 			continue;
 		}
 		PutMercPanelAside((release || event.usEvent == LEFT_BUTTON_DOWN || event.usEvent == RIGHT_BUTTON_DOWN ||
@@ -6595,7 +6586,7 @@ void ShowMapPeople(const CoopSession::CoopCampaignStatus* campaign) noexcept
 	FollowCoopClientMapGroup(known ? &MapTeam : nullptr);
 	if (known)
 	{
-		MapPeopleChanged = ShowCoopClientMapPeople({&MapTeamReplica, &MapTeam, campaign->worldSeconds});
+		MapPeopleChanged = ShowCoopClientMapPeople({&MapTeamReplica, &MapTeam, campaign->worldSeconds, nullptr, MapView.open()});
 		FollowMapInventory(campaign);
 		return;
 	}
@@ -7511,6 +7502,8 @@ void OpenEndedMapContract(const FullEngineCoopClientRuntime& runtime) noexcept
 		(void)MapContract.openFor(*member, list.x + list.width, MapContractRowY);
 }
 
+void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept;
+
 const wchar_t* MapTeamNameOf(const TacticalEntityId& merc) noexcept;
 
 // Over a loaded sector the server refuses work stock's menu still offers: where there may
@@ -7540,7 +7533,6 @@ void TellMapWorkRefusal(const FullEngineCoopClientRuntime& runtime) noexcept
 		TellCoopClientMapBox(words);
 	}
 }
-void PressMapFilter(FullEngineCoopClientMapFilter filter) noexcept;
 
 // The stock strategic map for the map phase (S1): drawn from the replicated
 // groups, with the plot's route under the mouse.
@@ -7632,6 +7624,7 @@ bool RenderStrategicMap(const FullEngineCoopClientRuntime& runtime, const CoopSe
 	ServeCoopClientCampaignStart(MapShown && MapStartUsable(runtime));
 	SynchronizeMapTeam(runtime, campaign);
 	ShowMapPeople(campaign);
+	SendCoopClientMapWays(haveGroups ? &groups : nullptr);
 	OpenEndedMapContract(runtime);
 	// Stock's militia come from the server's map record (M1b), once it is known for the session.
 	MapMilitiaKnown = MapShown && runtime.campaignMap(MapMilitiaReplica) && MapMilitiaReplica.available &&
@@ -9290,8 +9283,9 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		return true;
 	}
 	CancelMapPlot();
-	// The destination column's right button takes the squad's route away
-	// (TeamListDestinationRegionBtnCallBack, CancelPathForCharacter).
+	// The destination column's right button takes the squad's route away, and those of all
+	// the others selected with it, wherever they are (TeamListDestinationRegionBtnCallBack,
+	// CancelPathsOfAllSelectedCharacters).
 	if (hit.part == Part::Destination)
 	{
 		MapTeam.chooseAmong(at);
@@ -9299,9 +9293,10 @@ bool HandleMapTeamMouse(FullEngineCoopClientRuntime& runtime, const InputAtom& e
 		StrategicGroupId group{};
 		if (campaign == nullptr || !MapPlotEnabled(runtime, *campaign) || FullEngineCoopClientMapRoutesWaiting() ||
 			!MapTeamSquadOf(squads, MapTeam.actor(row), group) || !FullEngineCoopClientMayTravel(group, true) ||
-			!StartMapPlot(squads, MapTeamSquadsWith(squads, group), true)) return true;
+			!StartMapPlot(squads, {group}, true)) return true;
 		const auto click = MapPlot.rightClick(MapPlot.from());
 		if (click.hadRoute) EndMapPlotWith(pMapPlotStrings[SendFullEngineCoopClientMapRoute(click, MapPlotGroups) ? 3 : 2]);
+		EndCoopClientMapWays(MapTeam.actor(row), group, *squads);
 		return true;
 	}
 	// The sleep and contract columns (S2b): a right click only resets the
@@ -9393,7 +9388,8 @@ bool MapUncovered() noexcept
 		!MapTravelRefusal.shown() && !MapPausedShown && !MapSectorBox.valid() && !MapAssign.active() &&
 		MapContract.state() == FullEngineCoopClientMapContract::State::Closed && !CoopClientMapBoxShown() &&
 		!CoopClientMapInventoryAsks() && !CoopClientAssignmentAsks() && CoopClientMapStart().box() == FullEngineCoopClientMapStart::Box::None &&
-		!FullEngineCoopClientMapRoutesBusy() && StandingCampaignBox(decision, pending) == CampaignBox::None;
+		!FullEngineCoopClientMapRoutesBusy() && StandingCampaignBox(decision, pending) == CampaignBox::None &&
+		!(MapView.open() && TacticalBoxShown());
 }
 
 // Stock's character panel under the mouse. The contract button and the arrows from merc to
@@ -9482,13 +9478,16 @@ bool HandleMapTeamKey(const FullEngineCoopClientRuntime& runtime, const InputAto
 
 // The end of stock's Esc chain: of several selected mercs only the panel's stays selected,
 // and with nothing left to close the map gives way to the sector, as the Tactical button does.
+// Over a loaded sector that is the one behind the map, whatever sector is selected.
 bool HandleMapEscape(FullEngineCoopClientRuntime& runtime, const InputAtom& event,
 	const CoopSession::CoopCampaignStatus* campaign) noexcept
 {
 	if (event.usEvent != KEY_DOWN || event.usParam != ESC || campaign == nullptr || !MapPanelShown || MapBattleShown ||
 		MapPlot.plotting() || CampaignHireInput.open() || RetirementConfirmation.pending() || !MapUncovered()) return false;
 	if (MapTeam.several()) MapTeam.chooseAlone();
-	else if (FullEngineCoopClientMessageClock() >= MapEscapeRests && MapExitsEnabled(runtime, *campaign)[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)])
+	else if (FullEngineCoopClientMessageClock() < MapEscapeRests) return true;
+	else if (MapView.open()) CloseMapView();
+	else if (MapExitsEnabled(runtime, *campaign)[static_cast<std::size_t>(FullEngineCoopClientMapExit::Tactical)])
 		HandleMapExit(runtime, FullEngineCoopClientMapPanelHit::Tactical, *campaign);
 	return true;
 }
@@ -9844,6 +9843,7 @@ struct FontDestinationRestore
 
 void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 {
+	const CoopClientMapStage stage;
 	CoopSession::CoopCampaignStatus campaign;
 	bool localLeader = false;
 	const bool haveCampaign = MapCampaignStatus(runtime, campaign, localLeader);
@@ -10136,13 +10136,13 @@ void RenderWaiting(const FullEngineCoopClientRuntime& runtime) noexcept
 	// (11.25).
 	RenderFullEngineCoopClientMapPaused(MapPausedShown && !MapTimeLead.shown() && !MapTravelRefusal.shown() &&
 		!(haveCampaign && (campaign.meanwhile.id || campaign.battleNotice.id || campaign.surrenderOffer)));
-	// The questions and refusals of the map over a loaded sector.
-	if (MapView.open()) RenderTacticalBox();
 	if (!MapUncovered()) MapEscapeRests = FullEngineCoopClientMessageClock() + 1000;
 	else if (!CoopClientMapInventoryCovers(gusMouseXPos, gusMouseYPos))
 		WantCoopClientMapTip({MapTeamShown ? &MapTeam : nullptr, MapTeamKnown ? &MapTeamReplica : nullptr, MapPanelShown,
 			haveCampaign && campaign.playerPaused, gusMouseXPos, gusMouseYPos});
 	RenderCoopClientMapInventoryQuestion();
+	// The questions and refusals of the map over a loaded sector.
+	if (MapView.open()) RenderTacticalBox();
 	RenderMapBoxes(!MapShown ? CoopClientBoxPlace::None
 		: campaign.arrival.decision ? CoopClientBoxPlace::MapInBattle : CoopClientBoxPlace::Map);
 }
@@ -11417,6 +11417,8 @@ void HandleFullEngineCoopClientInput() noexcept
 		OpenMapStartLaptop(runtime);
 		RepeatRefusedHire(runtime);
 		ServeMapWish(runtime);
+		// Over a loaded sector stock's code finds the map's people from here on.
+		const CoopClientMapStage stage;
 		InputAtom event;
 		// Back in the sector, what is still in the queue is the tactical view's.
 		while (MapView.open() == overSector && DequeueEvent(&event))
@@ -11659,6 +11661,7 @@ void HandleFullEngineCoopClientInput() noexcept
 				}
 				continue;
 			}
+			if (HandleMapTeamKey(runtime, event, squads)) continue;
 			// The key that opened the map over the sector closes it again.
 			if (overSector && event.usEvent == KEY_DOWN && event.usParam == 'm' &&
 				(event.usKeyState & (ALT_DOWN | CTRL_DOWN)) == 0)
@@ -11667,7 +11670,6 @@ void HandleFullEngineCoopClientInput() noexcept
 				CloseMapView();
 				continue;
 			}
-			if (HandleMapTeamKey(runtime, event, squads)) continue;
 			// Stock's filter keys (S6a): lower-case t, w, m, z, a and i on the
 			// press, with stock's modifier rules; a hatched filter's key does nothing.
 			FullEngineCoopClientMapFilter filterKey = FullEngineCoopClientMapFilter::Count;
@@ -11686,14 +11688,14 @@ void HandleFullEngineCoopClientInput() noexcept
 				HandleMapClick(runtime, event, haveCampaign ? &campaign : nullptr, haveGroups ? &groups : nullptr);
 				continue;
 			}
-			// Stock's Esc with nothing left to end goes back to the loaded sector.
+			if (HandleMapEscape(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
+			// Also where the map's panel is missing: nobody stays on the map over a sector.
 			if (overSector && event.usEvent == KEY_DOWN && event.usParam == ESC && !MapPlot.plotting() &&
 				!RetirementConfirmation.pending() && !MapTeam.several())
 			{
 				CloseMapView();
 				continue;
 			}
-			if (HandleMapEscape(runtime, event, haveCampaign ? &campaign : nullptr)) continue;
 			if (event.usEvent == KEY_DOWN && event.usParam == ESC) CancelMapPlot();
 			const bool hireWasOpen = CampaignHireInput.open();
 			const auto hire = CampaignHireInput.handle(CampaignHireKey(event.usParam),event.usEvent == KEY_DOWN,event.usEvent == KEY_UP,
@@ -12102,6 +12104,7 @@ bool CaptureCoopClientStockPanelsView(CoopClientStockPanelsView& output) noexcep
 	output.turnWords = StockTurnWords;
 	output.goesOn = GoesOnShown;
 	output.goesOnWord = TacticalStr[CONTINUE_OVER_FACE_STR];
+	(void)HoveredActor(output.underMouse);
 	if (const auto* const page = CoopClientBookPage(CoopSession::CoopBookChapter::TurnBar))
 		(void)ReadCoopTurnProgress(page->bytes, output.progress);
 	output.paused = CoopClientGamePaused();

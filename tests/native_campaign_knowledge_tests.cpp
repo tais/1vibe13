@@ -7,6 +7,7 @@
 #include "DedicatedCoopUnderground.h"
 #include "Assignments.h"
 #include "Campaign Types.h"
+#include "CampaignClockAdapter.h"
 #include "GameContext.h"
 #include "GameSettings.h"
 #include "Disease.h"
@@ -264,12 +265,25 @@ void OtherMaps()
 		maps.disease[0].colour == MAP_SHADE_LT_RED, "the disease only where somebody found it");
 	CoopBookView view;
 	CoopBookPublisher book;
+	const auto revision = [&] {
+		WriteDedicatedCoopMapColours(view, book);
+		return book.revision(CoopBookChapter::Country, CoopMapColoursPage);
+	};
+	CHECK(revision() == 0, "not while a sector loads");
 	view.tactical = true;
-	WriteDedicatedCoopMapColours(view, book);
-	CHECK(book.revision(CoopBookChapter::Country, CoopMapColoursPage) == 0, "not while a sector is loaded");
+	view.worldGeneration = 3;
+	const auto clock = CaptureJa2CampaignClock();
+	RestoreJa2CampaignClock(86400, 86400);
+	CHECK(revision() == 1, "over a loaded sector, where the map opens too");
+	SectorInfo[D13].usWeather = 0;
+	CHECK(revision() == 1, "there once a minute is enough");
+	RestoreJa2CampaignClock(86460, 86460);
+	CHECK(revision() == 2, "the next minute has it");
+	SectorInfo[D13].usWeather = 1;
+	view.tactical = false;
 	view.strategic = true;
-	WriteDedicatedCoopMapColours(view, book);
-	CHECK(book.revision(CoopBookChapter::Country, CoopMapColoursPage) == 1, "but with the map");
+	CHECK(revision() == 3, "and with no sector loaded always");
+	RestoreJa2CampaignClockSession(clock);
 	SectorInfo[D13].usWeather = SectorInfo[B13].usWeather = 0;
 	SectorInfo[D15].fDiseasePoints = SectorInfo[D13].fDiseasePoints = 0.0f;
 	SectorInfo[D15].usNumCorpses = 0;

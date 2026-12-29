@@ -4,6 +4,7 @@
 #include "DedicatedCoopAssignment.h"
 #include "DedicatedCoopAssignments.h"
 #include "DedicatedCoopContract.h"
+#include "DedicatedCoopMapOrders.h"
 #include "Game Clock.h"
 #include "Overhead.h"
 #include "Soldier Profile Constants.h"
@@ -56,9 +57,12 @@ bool Follow(const CoopBookView& view, const CoopBookOrder& bytes, const CoopMapG
 {
 	const TacticalEntityId id = GetJa2TacticalEntityId(merc);
 	if (order.what == CoopMapGroupWork::Assignment)
+	{
+		CoopBookAnswer refusal;
 		// Nobody agreed to a fee for another sector's militia.
-		return Went(ApplyDedicatedCoopAssignment(id, order.kind,
-			static_cast<AssignKind>(order.kind) == AssignKind::TrainMilitia ? 0 : order.parameter));
+		return Went(AssignDedicatedCoopMapMerc(view, id, order.kind,
+			static_cast<AssignKind>(order.kind) == AssignKind::TrainMilitia ? 0 : order.parameter, refusal));
+	}
 	CoopAssignOrder work = order.work;
 	work.merc = id;
 	work.x = static_cast<std::uint8_t>(merc.deployment().sectorX());
@@ -139,8 +143,8 @@ CoopMapCharacter CaptureCoopMapCharacter(TacticalActor& merc)
 
 void WriteDedicatedCoopMapCharacter(const CoopBookView& view, CoopBookPublisher& book)
 {
-	// In a sector nobody looks at it: what the map knew last stays.
-	if (!view.strategic) return;
+	// Stock's map opens over a loaded sector too. While one loads the last page stays.
+	if (!view.map()) return;
 	std::vector<CoopMapCharacter> mercs;
 	auto& repository = GetJa2SoldierRepository();
 	const std::size_t last = gTacticalStatus.Team[OUR_TEAM].bLastID.i;
@@ -162,7 +166,7 @@ CoopBookAnswer RunDedicatedCoopMapGroup(const CoopBookView& view, const CoopBook
 	{
 		CoopMapGroupOrder order;
 		if (!ReadCoopMapGroupOrder(bytes.bytes, order)) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-		if (!view.strategic || IsJa2TacticalWorldLoaded()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
+		if (!view.map()) return MakeCoopBookAnswer(CoopBookOutcome::NotNow);
 		if (!OnTeam(order.first)) return MakeCoopBookAnswer(CoopBookOutcome::Stale);
 		if (order.what == CoopMapGroupWork::Contract) return Extend(view, order);
 
@@ -181,14 +185,18 @@ CoopBookAnswer RunDedicatedCoopMapGroup(const CoopBookView& view, const CoopBook
 		{
 			// Leaving somebody escorted behind is one person's own.
 			if (static_cast<AssignKind>(order.kind) == AssignKind::Unescort) return MakeCoopBookAnswer(CoopBookOutcome::Invalid);
-			const AssignCode code = ApplyDedicatedCoopAssignment(order.first, order.kind, order.parameter);
+			CoopBookAnswer refusal;
+			const AssignCode code = AssignDedicatedCoopMapMerc(view, order.first, order.kind, order.parameter, refusal);
+			// The loaded sector keeps them from it: nobody does it, and the player hears why.
+			if (code == AssignCode::WorldLoaded || code == AssignCode::OthersMerc)
+				return MakeCoopBookAnswer(code == AssignCode::WorldLoaded ? CoopBookOutcome::NotNow : CoopBookOutcome::Refused,
+					refusal.text.empty() ? nullptr : refusal.text.c_str(), static_cast<std::uint32_t>(code));
 			// In stock a sleeper who does not wake up keeps none of the others in bed; then
 			// it does not tell about the others either.
 			const auto kind = static_cast<AssignKind>(order.kind);
 			firstWent = Went(code);
 			if (!firstWent && kind != AssignKind::Rest && kind != AssignKind::Wake)
-				return MakeCoopBookAnswer(code == AssignCode::WorldLoaded ? CoopBookOutcome::NotNow : CoopBookOutcome::Refused, nullptr,
-					static_cast<std::uint32_t>(code));
+				return MakeCoopBookAnswer(CoopBookOutcome::Refused, nullptr, static_cast<std::uint32_t>(code));
 		}
 		if (answer.outcome != CoopBookOutcome::Applied) return answer;
 		unsigned done = 0, cannot = 0;

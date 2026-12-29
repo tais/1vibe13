@@ -4,9 +4,11 @@
 #include <Ja2/CoopClientMapGroup.h>
 #include <Ja2/CoopClientMapKeys.h>
 #include <Ja2/CoopClientMapNotes.h>
+#include <Ja2/CoopClientMapWays.h>
 #include <Multiplayer/CoopMapCharacter.h>
 
 #include <cstdio>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -187,12 +189,54 @@ void TheNotes()
 }
 }
 
+// The right button on a destination: the ways of all the selected end, one order each.
+void TheWays()
+{
+	const auto groups = std::make_unique<CoopCampaignGroups>();
+	groups->available = true;
+	groups->groupCount = 5;
+	groups->memberCount = 6;
+	const auto squad = [&](std::size_t at, std::uint8_t x, std::uint8_t to, std::uint16_t members) {
+		CoopCampaignGroup& group = groups->groups[at];
+		group.id = {static_cast<std::uint8_t>(20 + at), 1};
+		group.x = x; group.y = 2;
+		group.destinationX = to; group.destinationY = to ? 2 : 0;
+		group.firstMember = static_cast<std::uint16_t>(at ? groups->groups[at - 1].firstMember + groups->groups[at - 1].memberCount : 0);
+		group.memberCount = members;
+		for (std::size_t member = 0; member < members; ++member)
+			groups->members[group.firstMember + member].actor = {static_cast<std::uint16_t>(group.firstMember + member), 7};
+	};
+	squad(0, 3, 9, 1);     // the clicked merc's, whose order is gone
+	squad(1, 4, 9, 2);
+	squad(2, 5, 0, 1);     // goes nowhere
+	squad(3, 6, 8, 1);
+	squad(4, 7, 8, 1);     // nobody of it is selected
+	groups->groups[3].betweenSectors = true;
+	CoopClientMapWays ways;
+	CoopRouteOrder order;
+	CHECK(!ways.waiting() && !ways.next(*groups, order), "nothing to end at first");
+	ways.end(*groups, {{0, 7}, {1, 7}, {2, 7}, {3, 7}, {4, 7}, {4, 6}}, {20, 1});
+	CHECK(ways.next(*groups, order) && order.groups.size() == 1 && order.groups.front().slot == 21 && order.from.x == 4 && order.from.y == 2 &&
+		!order.onTheRoad && order.stops.empty(), "one order for a squad, however many of it are selected");
+	CHECK(ways.next(*groups, order) && order.groups.front().slot == 21, "which is asked for again until it went out");
+	ways.sent();
+	groups->groups[3].x = 7;
+	CHECK(ways.next(*groups, order) && order.groups.front().slot == 23 && order.from.x == 7 && order.onTheRoad,
+		"the next one from where its squad is by now, and not the squad that goes nowhere");
+	groups->groups[3].destinationX = 0;
+	CHECK(!ways.next(*groups, order) && !ways.waiting(), "a squad that has arrived needs no order");
+	ways.end(*groups, {{1, 7}}, {});
+	ways.clear();
+	CHECK(!ways.waiting(), "and none goes out without the map");
+}
+
 int main()
 {
 	ThePage();
 	TheOrder();
 	TheKeys();
 	TheNotes();
+	TheWays();
 	// Black to red and back in steps of 70 ms.
 	CHECK(CoopClientMapGlowShade(0) == 0 && CoopClientMapGlowShade(69) == 0 && CoopClientMapGlowShade(700) == 10 &&
 		CoopClientMapGlowShade(770) == 9 && CoopClientMapGlowShade(1400) == 0, "the item in the hand glows as in stock");
