@@ -15218,7 +15218,8 @@ Added on 2026-12-29:
 ### Every key and click
 
 From `Turn Based Input.cpp`, `Real Time Input.cpp` and `Handle UI.cpp`. "Panels", "gestures", "item box", "vehicles" and "exit"
-are slices of their own; "vehicles" and "exit" are joined, the others were not when this was written.
+are slices of their own; "vehicles", "exit" and the laptop are joined, the others were not when this was
+written.
 
 | Key or click | Stock | Co-op |
 |---|---|---|

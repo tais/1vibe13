@@ -169,7 +169,6 @@ const std::vector<CoopSession::CoopBookOrderRow>& DedicatedCoopBookOrders()
 		{CoopSession::CoopWorldUseOrder::Aid, &RunDedicatedCoopAid},
 		{CoopSession::CoopWorldUseOrder::PutAway, &PutDedicatedCoopAway},
 		{CoopSession::CoopWorldUseOrder::Range, &AskDedicatedCoopRange},
-	};
 	});
 	return rows;
 }
